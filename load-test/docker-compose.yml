@@ -1,0 +1,30 @@
+x-app: &app
+  image: webhook-delivery-load
+  env_file: !override .env.example
+  environment: &app-environment
+    API_KEY_HASH: ${API_KEY_HASH:?}
+    SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?}
+    ALLOW_LOCAL_ENDPOINTS: "true"
+
+services:
+  migrate:
+    <<: *app
+
+  api:
+    <<: *app
+
+  worker:
+    <<: *app
+    environment:
+      <<: *app-environment
+      ENDPOINT_CONCURRENCY: ${ENDPOINT_CONCURRENCY:?}
+
+  receiver:
+    image: node:24-alpine
+    init: true
+    command: node /receiver.mts
+    volumes:
+      - ./load-test/receiver.mts:/receiver.mts:ro
+      - ./load-test/percentiles.mts:/percentiles.mts:ro
+    ports:
+      - "127.0.0.1:${RECEIVER_PORT:?}:4000"

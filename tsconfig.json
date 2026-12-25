@@ -8,6 +8,8 @@
     "rootDir": ".",
     "outDir": "./dist",
     "sourceMap": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
@@ -20,5 +22,5 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "load-test/**/*.mts", "*.ts"]
 }

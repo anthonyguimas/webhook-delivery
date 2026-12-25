@@ -196,6 +196,38 @@ attempts, so use it to ignore duplicates.
 - **Payloads are opaque.** The default NestJS validation silently removes keys such as `constructor`. This
   service turns that off, because it only stores and forwards payloads and never merges them.
 
+## Load test
+
+Measured on a MacBook with an Apple M4 (10 cores, 16 GB), on battery, with Docker on OrbStack and the
+default settings. The endpoints answer after 20 ms. Each value is the median of three runs, with the range
+in parentheses.
+
+| Scenario | Result |
+| --- | --- |
+| `POST /events` with 50 connections | 3,311 events/s (2,488–3,741), p95 of 29 ms |
+| 10,000 waiting deliveries, 1 worker | 387 deliveries/s (341–391) |
+| 10,000 waiting deliveries, 2 workers | 737 deliveries/s (584–756) |
+| 10,000 waiting deliveries, 3 workers | 1,044 deliveries/s (687–1,049) |
+
+No delivery was lost or duplicated. With 10 concurrent sends of 20 ms, one worker could reach at most 500
+deliveries/s.
+
+The next table shows the time from accepting an event to its arrival, at 50 events/s to 20 healthy endpoints
+with one worker, while another endpoint hangs with 30 deliveries:
+
+| Scenario | p50 | p95 | p99 |
+| --- | --- | --- | --- |
+| No hanging endpoint | 26 ms | 68 ms | 328 ms |
+| One hanging endpoint | 25 ms | 42 ms | 191 ms |
+| One hanging endpoint, limit per endpoint disabled | 19,890 ms | 25,738 ms | 26,252 ms |
+
+The load generator, the endpoints and the service shared one machine, so these numbers are a reference and
+not the maximum of the service. To repeat the test in a separate stack, which is removed at the end:
+
+```bash
+npm run load-test
+```
+
 ## Limitations
 
 - A crash between sending a request and recording it causes a duplicate delivery.
@@ -206,6 +238,8 @@ attempts, so use it to ignore duplicates.
 - Endpoint secrets and the encryption key cannot be rotated yet.
 - Deactivating an endpoint stops new deliveries, but the ones already created are still attempted.
 - Integers above 2^53 in payloads lose precision, because JSON is parsed as JavaScript numbers.
+- An event that arrives while the worker is idle waits for the next polling cycle, up to one second by
+  default.
 - Several slow endpoints together can still occupy the worker: with the defaults, four are enough.
 
 ## Development
