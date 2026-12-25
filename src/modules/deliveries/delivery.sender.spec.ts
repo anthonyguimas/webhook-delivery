@@ -1,19 +1,38 @@
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { createServer, type RequestListener, type Server } from 'node:http'
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type RequestListener,
+  type Server,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { text } from 'node:stream/consumers'
+import { buffer, text } from 'node:stream/consumers'
 import { stubConfig } from '../../../test/stub-config'
 import { testEvent } from '../../../test/test-data'
+import { SecretCipherService } from '../endpoints/secret-cipher.service'
 import { DeliverySender } from './delivery.sender'
+import { signWebhook } from './webhook-signer'
 
 describe('DeliverySender', () => {
-  const sender = new DeliverySender(stubConfig({ DELIVERY_TIMEOUT_MS: 200 }))
+  const config = stubConfig({
+    DELIVERY_TIMEOUT_MS: 200,
+    SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+  })
+  const secretCipher = new SecretCipherService(config)
+  const sender = new DeliverySender(config, secretCipher)
   const handleRequest = jest.fn<void, Parameters<RequestListener>>()
   let server: Server
   let url: string
 
-  function send(path = '/hooks') {
-    return sender.send({ id: 'delivery', attemptCount: 0, url: `${url}${path}`, event: testEvent })
+  function send(path = '/hooks', secretCiphertext = secretCipher.encrypt('whsec_test')) {
+    return sender.send({
+      id: 'delivery',
+      attemptCount: 0,
+      url: `${url}${path}`,
+      secretCiphertext,
+      event: testEvent,
+    })
   }
 
   beforeEach(async () => {
@@ -86,5 +105,34 @@ describe('DeliverySender', () => {
 
     expect(result).toMatchObject({ statusCode: null, error: 'TIMEOUT' })
     expect(result.durationMs).toBeGreaterThanOrEqual(190)
+  })
+
+  it('signs exactly the bytes it sends', async () => {
+    const received = new Promise<{ headers: IncomingHttpHeaders; body: Buffer }>((resolve) => {
+      handleRequest.mockImplementation(async (request, response) => {
+        const body = await buffer(request)
+
+        response.end()
+        resolve({ headers: request.headers, body })
+      })
+    })
+
+    await send()
+
+    const { headers, body } = await received
+    const timestamp = Number(headers['webhook-timestamp'])
+
+    expect(headers['webhook-id']).toBe(testEvent.id)
+    expect(Math.abs(Date.now() / 1000 - timestamp)).toBeLessThan(5)
+    expect(headers['webhook-signature']).toBe(
+      signWebhook('whsec_test', { id: testEvent.id, timestamp, body }),
+    )
+  })
+
+  it('reports a secret that cannot be decrypted without contacting the endpoint', async () => {
+    const result = await send('/hooks', randomBytes(64).toString('base64'))
+
+    expect(result).toMatchObject({ statusCode: null, error: expect.any(String) })
+    expect(handleRequest).not.toHaveBeenCalled()
   })
 })

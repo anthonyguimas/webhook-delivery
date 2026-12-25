@@ -7,5 +7,6 @@ import { SecretCipherService } from './secret-cipher.service'
 @Module({
   controllers: [EndpointsController],
   providers: [EndpointsRepository, EndpointsService, SecretCipherService],
+  exports: [SecretCipherService],
 })
 export class EndpointsModule {}

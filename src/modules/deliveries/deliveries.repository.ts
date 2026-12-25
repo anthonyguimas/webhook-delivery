@@ -11,6 +11,7 @@ export interface ClaimedDelivery {
   id: string
   attemptCount: number
   url: string
+  secretCiphertext: string
   event: Pick<Event, 'id' | 'type' | 'payload' | 'createdAt'>
 }
 
@@ -112,6 +113,7 @@ export class DeliveriesRepository {
         id: deliveries.id,
         attemptCount: deliveries.attemptCount,
         url: endpoints.url,
+        secretCiphertext: endpoints.secretCiphertext,
         event: {
           id: events.id,
           type: events.type,
