@@ -28,7 +28,7 @@ flowchart LR
 1. `POST /events` stores the event and one `pending` delivery per active, subscribed endpoint in a
    single transaction, then answers `202`. It never talks to Redis.
 2. The publisher claims due deliveries, marks them `processing` with a lock expiry and enqueues them.
-3. The consumer signs and sends the request, then records the attempt.
+3. The consumer registers the attempt, signs and sends the request, then records the result.
 4. The delivery becomes `succeeded`, `failed`, or `pending` again with a later `next_attempt_at`.
 
 ## Running
@@ -161,7 +161,9 @@ attempts, so use it to ignore duplicates.
 - **Bounded queue.** The publisher only claims what fits in the queue, so locks do not expire while
   deliveries wait, and nothing is claimed while Redis is down.
 - **Lock expiry.** If a worker dies, its deliveries return to `pending` when `locked_until` passes. If it
-  was only slow, the first recorded outcome wins.
+  was only slow, its late success still counts, but a late failure cannot override a newer attempt.
+- **Attempts are counted before sending.** A delivery that keeps crashing the worker still stops at the
+  attempt limit. An attempt without a `duration_ms` was interrupted or is in progress.
 - **Secrets.** Endpoint secrets are encrypted with AES-256-GCM because signing needs the original value.
   The API key is only compared, so its SHA-256 hash is enough.
 - **SSRF protection at connection time.** The address is checked when the socket connects, not only at

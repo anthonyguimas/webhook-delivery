@@ -1,10 +1,15 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { stubConfig } from '../../../test/stub-config'
 import { createDeliveries, testEvent } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
 import { deliveries, deliveryAttempts } from '../../database/schema'
-import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
+import {
+  type AttemptResult,
+  DeliveriesRepository,
+  type DeliveryClaim,
+} from './deliveries.repository'
 import { DeliveryProcessor } from './delivery.processor'
 import type { DeliverySender } from './delivery.sender'
 import { RetryPolicyService } from './retry-policy.service'
@@ -14,6 +19,7 @@ describe('DeliveryProcessor', () => {
   const database = drizzle(pool)
   const repository = new DeliveriesRepository(database)
   const send = jest.fn()
+  const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
   const processor = new DeliveryProcessor(
     repository,
     { send } as unknown as DeliverySender,
@@ -46,8 +52,14 @@ describe('DeliveryProcessor', () => {
     return delivery
   }
 
+  async function waitForCalls(mock: jest.Mock, count: number): Promise<void> {
+    while (mock.mock.calls.length < count) {
+      await sleep(5)
+    }
+  }
+
   beforeEach(async () => {
-    jest.spyOn(Logger.prototype, 'log').mockImplementation()
+    log.mockClear()
     send.mockReset()
     await clearTables(pool)
   })
@@ -130,6 +142,61 @@ describe('DeliveryProcessor', () => {
     await Promise.all([processor.process({ data: claim }), processor.process({ data: claim })])
 
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a late failure', 503, 200, 'succeeded'],
+    ['a late success', 200, 503, 'succeeded'],
+    ['a late permanent failure', 404, 503, 'pending'],
+  ])('is not misled by %s', async (_description, lateStatusCode, statusCode, status) => {
+    const lateClaim = await createDelivery()
+    const lateResponse = Promise.withResolvers<AttemptResult>()
+
+    send.mockReturnValueOnce(lateResponse.promise)
+
+    const lateProcessing = processor.process({ data: lateClaim })
+
+    await waitForCalls(send, 1)
+    send.mockResolvedValueOnce({ statusCode, error: null, durationMs: 1 })
+    await processor.process({ data: await reclaim() })
+    lateResponse.resolve({ statusCode: lateStatusCode, error: null, durationMs: 9000 })
+    await lateProcessing
+
+    expect(await findDelivery()).toMatchObject({ status, attemptCount: 2 })
+    expect(
+      await database.select().from(deliveryAttempts).orderBy(deliveryAttempts.attemptNumber),
+    ).toEqual([
+      expect.objectContaining({ attemptNumber: 1, statusCode: lateStatusCode }),
+      expect.objectContaining({ attemptNumber: 2, statusCode }),
+    ])
+  })
+
+  it('ignores a failure that arrives after the delivery was restarted', async () => {
+    const lateClaim = await createDelivery()
+    const lateResponse = Promise.withResolvers<AttemptResult>()
+    const currentResponse = Promise.withResolvers<AttemptResult>()
+
+    send.mockReturnValueOnce(lateResponse.promise).mockReturnValueOnce(currentResponse.promise)
+
+    const lateProcessing = processor.process({ data: lateClaim })
+
+    await waitForCalls(send, 1)
+    await database.update(deliveries).set({ status: 'failed' })
+    await repository.restartFailed(lateClaim.deliveryId)
+
+    const currentProcessing = processor.process({ data: await reclaim() })
+
+    await waitForCalls(send, 2)
+    lateResponse.resolve({ statusCode: 404, error: null, durationMs: 9000 })
+    await lateProcessing
+
+    expect(await findDelivery()).toMatchObject({ status: 'processing', attemptCount: 1 })
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('unchanged by a late result'))
+
+    currentResponse.resolve({ statusCode: 200, error: null, durationMs: 1 })
+    await currentProcessing
+
+    expect(await findDelivery()).toMatchObject({ status: 'succeeded', attemptCount: 1 })
   })
 
   it('counts an attempt whose result was never recorded', async () => {

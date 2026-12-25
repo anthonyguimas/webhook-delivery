@@ -29,9 +29,11 @@ export class DeliveryProcessor extends WorkerHost {
     const result = await this.sender.send(delivery)
     const outcome = this.retryPolicy.decide(result, delivery.attemptCount)
 
-    await this.repository.finishAttempt(delivery, result, outcome)
+    const isApplied = await this.repository.finishAttempt(delivery, result, outcome)
+    const effect = isApplied ? outcome.status : 'unchanged by a late result'
+
     this.logger.log(
-      `Delivery ${delivery.id} ${outcome.status}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
+      `Delivery ${delivery.id} ${effect}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
     )
   }
 

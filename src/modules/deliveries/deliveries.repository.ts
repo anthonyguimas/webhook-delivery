@@ -163,12 +163,12 @@ export class DeliveriesRepository {
     })
   }
 
-  async finishAttempt(
-    { id, attemptCount, attemptNumber }: StartedDelivery,
+  finishAttempt(
+    { id, attemptNumber }: StartedDelivery,
     result: AttemptResult,
     outcome: DeliveryOutcome,
-  ): Promise<void> {
-    await this.database.transaction(async (transaction) => {
+  ): Promise<boolean> {
+    return this.database.transaction(async (transaction) => {
       await transaction
         .update(deliveryAttempts)
         .set(result)
@@ -178,6 +178,22 @@ export class DeliveriesRepository {
             eq(deliveryAttempts.attemptNumber, attemptNumber),
           ),
         )
+
+      const [delivery] = await transaction
+        .select({ status: deliveries.status })
+        .from(deliveries)
+        .where(eq(deliveries.id, id))
+        .for('update')
+      const laterAttempts = await transaction.$count(
+        deliveryAttempts,
+        and(eq(deliveryAttempts.deliveryId, id), gt(deliveryAttempts.attemptNumber, attemptNumber)),
+      )
+      const isCurrentAttempt = delivery?.status === 'processing' && laterAttempts === 0
+
+      if (outcome.status !== 'succeeded' && !isCurrentAttempt) {
+        return false
+      }
+
       await transaction
         .update(deliveries)
         .set({
@@ -187,13 +203,9 @@ export class DeliveriesRepository {
             nextAttemptAt: this.millisecondsFromNow(outcome.retryInMs),
           }),
         })
-        .where(
-          and(
-            eq(deliveries.id, id),
-            eq(deliveries.status, 'processing'),
-            eq(deliveries.attemptCount, attemptCount),
-          ),
-        )
+        .where(eq(deliveries.id, id))
+
+      return true
     })
   }
 
