@@ -15,6 +15,8 @@ describe('envSchema', () => {
     expect(envSchema.parse(buildEnv())).toMatchObject({
       PORT: 3000,
       PUBLISHER_INTERVAL_MS: 1000,
+      QUEUE_CAPACITY: 100,
+      WORKER_CONCURRENCY: 10,
       DELIVERY_LOCK_MS: 300000,
     })
   })

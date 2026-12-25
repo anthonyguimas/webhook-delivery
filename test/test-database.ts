@@ -7,7 +7,7 @@ export function createTestPool(): Pool {
     throw new Error('TEST_DATABASE_URL must point to a database whose name ends with "_test"')
   }
 
-  return new Pool({ connectionString })
+  return new Pool({ connectionString, lock_timeout: 2000 })
 }
 
 export async function clearTables(pool: Pool): Promise<void> {

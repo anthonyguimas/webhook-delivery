@@ -8,6 +8,8 @@ export const envSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9+/]{43}=$/, 'must be 32 bytes encoded as base64'),
   PUBLISHER_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
+  QUEUE_CAPACITY: z.coerce.number().int().positive().default(100),
+  WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
   DELIVERY_LOCK_MS: z.coerce.number().int().positive().default(300000),
 })
 

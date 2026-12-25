@@ -19,11 +19,14 @@
     "format": "biome check --write"
   },
   "dependencies": {
+    "@nestjs/bullmq": "^12.1.0",
     "@nestjs/common": "^12.7.6",
     "@nestjs/config": "^12.1.2",
     "@nestjs/core": "^12.7.6",
     "@nestjs/platform-express": "^12.7.6",
+    "bullmq": "^6.9.2",
     "drizzle-orm": "^0.45.4",
+    "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
