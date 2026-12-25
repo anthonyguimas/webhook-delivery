@@ -1,0 +1,30 @@
+import { Global, Logger, Module, type OnApplicationShutdown } from '@nestjs/common'
+import { ConfigService } from '@nestjs/config'
+import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres'
+import { Pool } from 'pg'
+import type { EnvConfig } from '../config/env.config'
+
+function createPool(config: ConfigService<EnvConfig, true>): Pool {
+  const logger = new Logger(DatabaseModule.name)
+  const pool = new Pool({ connectionString: config.get('DATABASE_URL', { infer: true }) })
+
+  pool.on('error', (error) => logger.error(`Idle connection failed: ${error.message}`))
+
+  return pool
+}
+
+@Global()
+@Module({
+  providers: [
+    { provide: Pool, useFactory: createPool, inject: [ConfigService] },
+    { provide: NodePgDatabase, useFactory: (pool: Pool) => drizzle(pool), inject: [Pool] },
+  ],
+  exports: [NodePgDatabase],
+})
+export class DatabaseModule implements OnApplicationShutdown {
+  constructor(private readonly pool: Pool) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.pool.end()
+  }
+}

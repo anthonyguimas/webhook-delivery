@@ -5,7 +5,7 @@
     "moduleResolution": "nodenext",
     "lib": ["ES2024"],
     "types": ["node", "jest"],
-    "rootDir": "./src",
+    "rootDir": ".",
     "outDir": "./dist",
     "sourceMap": true,
     "strict": true,
@@ -20,5 +20,5 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "*.ts"]
 }

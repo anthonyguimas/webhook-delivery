@@ -7,6 +7,8 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(ApiModule)
   const config = app.get<ConfigService<EnvConfig, true>>(ConfigService)
 
+  app.enableShutdownHooks()
+
   await app.listen(config.get('PORT', { infer: true }))
 }
 
