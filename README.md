@@ -51,7 +51,7 @@ Requires Docker with Compose.
 
 3. In `.env`, set `API_KEY_HASH` to the hash printed above and `SECRET_ENCRYPTION_KEY` to the output
    of `openssl rand -base64 32`. To try the service against a receiver on your own machine, also set
-   `ALLOW_LOCAL_ENDPOINTS=true`.
+   `ALLOW_LOCAL_ENDPOINTS=true`. Link-local and cloud metadata addresses stay blocked even then.
 
 4. Start everything. Migrations run before the API and the worker:
 
@@ -108,6 +108,9 @@ Every route except `/health` requires `Authorization: Bearer <API key>`.
 the original event; reusing it with a different body returns `409`. Bodies are compared byte by byte.
 
 Event types match exactly. There are no wildcards.
+
+Limits: request bodies up to 100 kB of JSON, payloads up to 100 levels of nesting, event types up to 255
+characters, and URLs up to 2048 characters, without a user name or password.
 
 ## Receiving webhooks
 

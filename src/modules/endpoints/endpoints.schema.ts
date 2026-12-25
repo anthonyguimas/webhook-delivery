@@ -1,9 +1,18 @@
 import { z } from 'zod'
 import { eventTypeSchema } from '../events/event-type.schema'
 
+function hasNoCredentials(url: string): boolean {
+  const { username, password } = URL.parse(url) ?? {}
+
+  return !username && !password
+}
+
 export const createEndpointSchema = z.strictObject({
-  url: z.url({ protocol: /^https?$/, normalize: true }),
-  event_types: z.array(eventTypeSchema).min(1),
+  url: z
+    .url({ protocol: /^https?$/, normalize: true })
+    .max(2048)
+    .refine(hasNoCredentials, 'must not contain a user name or password'),
+  event_types: z.array(eventTypeSchema).min(1).max(100),
 })
 
 export const updateEndpointSchema = createEndpointSchema
