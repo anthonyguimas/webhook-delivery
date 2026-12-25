@@ -1,13 +1,6 @@
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { applyMigrations } from '../src/database/apply-migrations'
 import { createTestPool } from './test-database'
 
-export default async function migrateTestDatabase(): Promise<void> {
-  const pool = createTestPool()
-
-  try {
-    await migrate(drizzle(pool), { migrationsFolder: 'drizzle' })
-  } finally {
-    await pool.end()
-  }
+export default function migrateTestDatabase(): Promise<void> {
+  return applyMigrations(createTestPool())
 }
