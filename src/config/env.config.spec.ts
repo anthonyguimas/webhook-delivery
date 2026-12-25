@@ -5,6 +5,7 @@ function buildEnv(overrides: Record<string, string | undefined> = {}) {
   return {
     DATABASE_URL: 'postgresql://user:password@localhost:5432/webhook_delivery',
     REDIS_URL: 'redis://localhost:6379',
+    API_KEY_HASH: 'a'.repeat(64),
     SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     ...overrides,
   }
@@ -34,6 +35,8 @@ describe('envSchema', () => {
     ['DATABASE_URL', 'mysql://localhost:3306/webhook_delivery'],
     ['REDIS_URL', undefined],
     ['REDIS_URL', 'http://localhost:6379'],
+    ['API_KEY_HASH', undefined],
+    ['API_KEY_HASH', 'plain-api-key'],
     ['SECRET_ENCRYPTION_KEY', undefined],
     ['SECRET_ENCRYPTION_KEY', randomBytes(31).toString('base64')],
     ['SECRET_ENCRYPTION_KEY', randomBytes(33).toString('base64')],
