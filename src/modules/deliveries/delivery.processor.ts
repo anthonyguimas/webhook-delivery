@@ -6,6 +6,7 @@ import { describeError } from '../../database/describe-error'
 import { DeliveriesRepository } from './deliveries.repository'
 import type { DeliveryJob } from './delivery.publisher'
 import { DeliverySender } from './delivery.sender'
+import { RetryPolicyService } from './retry-policy.service'
 
 @Processor(DELIVERY_QUEUE)
 export class DeliveryProcessor extends WorkerHost {
@@ -14,6 +15,7 @@ export class DeliveryProcessor extends WorkerHost {
   constructor(
     private readonly repository: DeliveriesRepository,
     private readonly sender: DeliverySender,
+    private readonly retryPolicy: RetryPolicyService,
   ) {
     super()
   }
@@ -26,11 +28,11 @@ export class DeliveryProcessor extends WorkerHost {
     }
 
     const result = await this.sender.send(delivery)
-    const status = this.isSuccess(result.statusCode) ? 'succeeded' : 'failed'
+    const outcome = this.retryPolicy.decide(result, delivery.attemptCount)
 
-    await this.repository.recordAttempt(delivery, result, status)
+    await this.repository.recordAttempt(delivery, result, outcome)
     this.logger.log(
-      `Delivery ${delivery.id} ${status}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
+      `Delivery ${delivery.id} ${outcome.status}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
     )
   }
 
@@ -42,9 +44,5 @@ export class DeliveryProcessor extends WorkerHost {
   @OnWorkerEvent('error')
   onError(error: Error): void {
     this.logger.error(`Worker error: ${describeError(error)}`)
-  }
-
-  private isSuccess(statusCode: number | null): boolean {
-    return statusCode !== null && statusCode >= 200 && statusCode < 300
   }
 }

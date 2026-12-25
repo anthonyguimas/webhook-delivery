@@ -11,7 +11,10 @@ import { DELIVERY_QUEUE } from '../consts'
       useFactory: (config: ConfigService<EnvConfig, true>) => ({
         connection: { url: config.get('REDIS_URL', { infer: true }) },
         defaultJobOptions: { removeOnComplete: true, removeOnFail: true },
-        defaultWorkerOptions: { concurrency: config.get('WORKER_CONCURRENCY', { infer: true }) },
+        defaultWorkerOptions: {
+          concurrency: config.get('WORKER_CONCURRENCY', { infer: true }),
+          maxStalledCount: 0,
+        },
       }),
     }),
     BullModule.registerQueue({ name: DELIVERY_QUEUE }),

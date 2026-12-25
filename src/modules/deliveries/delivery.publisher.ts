@@ -55,12 +55,21 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
     )
   }
 
+  async releaseExpired(): Promise<void> {
+    const releasedCount = await this.repository.releaseExpired()
+
+    if (releasedCount > 0) {
+      this.logger.warn(`Released ${releasedCount} deliveries with an expired lock`)
+    }
+  }
+
   private async run(): Promise<void> {
     const { signal } = this.shutdown
     const intervalMs = this.config.get('PUBLISHER_INTERVAL_MS', { infer: true })
 
     while (!signal.aborted) {
       try {
+        await this.releaseExpired()
         await this.publishDue()
       } catch (error) {
         this.logger.error(`Publishing failed: ${describeError(error)}`)

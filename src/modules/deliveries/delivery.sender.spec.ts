@@ -2,11 +2,12 @@ import { once } from 'node:events'
 import { createServer, type RequestListener, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { text } from 'node:stream/consumers'
+import { stubConfig } from '../../../test/stub-config'
 import { testEvent } from '../../../test/test-data'
 import { DeliverySender } from './delivery.sender'
 
 describe('DeliverySender', () => {
-  const sender = new DeliverySender()
+  const sender = new DeliverySender(stubConfig({ DELIVERY_TIMEOUT_MS: 200 }))
   const handleRequest = jest.fn<void, Parameters<RequestListener>>()
   let server: Server
   let url: string
@@ -76,5 +77,14 @@ describe('DeliverySender', () => {
     await once(server, 'close')
 
     expect(await send()).toMatchObject({ statusCode: null, error: 'ECONNREFUSED' })
+  })
+
+  it('gives up when the endpoint does not answer in time', async () => {
+    handleRequest.mockImplementation(() => undefined)
+
+    const result = await send()
+
+    expect(result).toMatchObject({ statusCode: null, error: 'TIMEOUT' })
+    expect(result.durationMs).toBeGreaterThanOrEqual(190)
   })
 })

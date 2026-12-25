@@ -11,6 +11,13 @@ export const envSchema = z.object({
   QUEUE_CAPACITY: z.coerce.number().int().positive().default(100),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
   DELIVERY_LOCK_MS: z.coerce.number().int().positive().default(300000),
+  DELIVERY_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  RETRY_DELAYS_MS: z
+    .string()
+    .default('10000,30000,120000,600000,3600000')
+    .transform((delays) => delays.split(','))
+    .pipe(z.array(z.coerce.number<string>().int().positive())),
+  RETRY_JITTER_RATIO: z.coerce.number().min(0).max(1).default(0.2),
   HEALTH_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
 })
 

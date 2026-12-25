@@ -1,9 +1,9 @@
-import type { ConfigService } from '@nestjs/config'
+import { Logger } from '@nestjs/common'
 import type { Queue } from 'bullmq'
 import { drizzle } from 'drizzle-orm/node-postgres'
+import { stubConfig } from '../../../test/stub-config'
 import { createDeliveries } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
-import type { EnvConfig } from '../../config/env.config'
 import { deliveries } from '../../database/schema'
 import { DeliveriesRepository } from './deliveries.repository'
 import { type DeliveryJob, DeliveryPublisher } from './delivery.publisher'
@@ -11,10 +11,7 @@ import { type DeliveryJob, DeliveryPublisher } from './delivery.publisher'
 describe('DeliveryPublisher', () => {
   const pool = createTestPool()
   const database = drizzle(pool)
-  const settings = { QUEUE_CAPACITY: 100, DELIVERY_LOCK_MS: 300000 }
-  const config = {
-    get: (name: keyof typeof settings) => settings[name],
-  } as unknown as ConfigService<EnvConfig, true>
+  const config = stubConfig({ QUEUE_CAPACITY: 100, DELIVERY_LOCK_MS: 300000 })
   const getWaitingCount = jest.fn()
   const addBulk = jest.fn()
   const queue = { getWaitingCount, addBulk } as unknown as Queue<DeliveryJob>
@@ -101,5 +98,32 @@ describe('DeliveryPublisher', () => {
     const [delivery] = await database.select().from(deliveries)
 
     expect(delivery?.status).toBe('pending')
+  })
+
+  it('reclaims a delivery whose worker died while sending', async () => {
+    const [deliveryId] = await createDeliveries(database, 1, {
+      status: 'processing',
+      lockedUntil: new Date(Date.now() - 1000),
+    })
+    const publisher = createPublisher()
+
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+    await publisher.releaseExpired()
+    await publisher.publishDue()
+
+    expect(enqueuedIds()).toEqual([deliveryId])
+  })
+
+  it('keeps deliveries that are still locked', async () => {
+    await createDeliveries(database, 1, {
+      status: 'processing',
+      lockedUntil: new Date(Date.now() + 60000),
+    })
+    const publisher = createPublisher()
+
+    await publisher.releaseExpired()
+    await publisher.publishDue()
+
+    expect(enqueuedIds()).toEqual([])
   })
 })

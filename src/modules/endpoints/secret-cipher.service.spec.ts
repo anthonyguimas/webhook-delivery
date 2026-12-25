@@ -1,12 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import type { ConfigService } from '@nestjs/config'
-import type { EnvConfig } from '../../config/env.config'
+import { stubConfig } from '../../../test/stub-config'
 import { SecretCipherService } from './secret-cipher.service'
 
 function createCipher(): SecretCipherService {
   const key = randomBytes(32).toString('base64')
 
-  return new SecretCipherService({ get: () => key } as unknown as ConfigService<EnvConfig, true>)
+  return new SecretCipherService(stubConfig({ SECRET_ENCRYPTION_KEY: key }))
 }
 
 describe('SecretCipherService', () => {

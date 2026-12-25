@@ -1,8 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common'
-import type { ConfigService } from '@nestjs/config'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { Redis } from 'ioredis'
-import type { EnvConfig } from '../../config/env.config'
+import { stubConfig } from '../../../test/stub-config'
 import { HealthController } from './health.controller'
 import { HealthService } from './health.service'
 
@@ -13,7 +12,7 @@ describe('HealthController', () => {
     new HealthService(
       { execute } as unknown as NodePgDatabase,
       { ping } as unknown as Redis,
-      { get: () => 50 } as unknown as ConfigService<EnvConfig, true>,
+      stubConfig({ HEALTH_TIMEOUT_MS: 50 }),
     ),
   )
 

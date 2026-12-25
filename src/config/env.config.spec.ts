@@ -18,6 +18,9 @@ describe('envSchema', () => {
       QUEUE_CAPACITY: 100,
       WORKER_CONCURRENCY: 10,
       DELIVERY_LOCK_MS: 300000,
+      DELIVERY_TIMEOUT_MS: 10000,
+      RETRY_DELAYS_MS: [10000, 30000, 120000, 600000, 3600000],
+      RETRY_JITTER_RATIO: 0.2,
       HEALTH_TIMEOUT_MS: 2000,
     })
   })
@@ -40,6 +43,7 @@ describe('envSchema', () => {
     ['PORT', 'abc'],
     ['PUBLISHER_INTERVAL_MS', '0'],
     ['DELIVERY_LOCK_MS', '-1'],
+    ['RETRY_JITTER_RATIO', '1.5'],
   ])('rejects %s with value %s', (name, value) => {
     const result = envSchema.safeParse(buildEnv({ [name]: value }))
 
