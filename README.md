@@ -168,6 +168,8 @@ attempts, so use it to ignore duplicates.
   The API key is only compared, so its SHA-256 hash is enough.
 - **SSRF protection at connection time.** The address is checked when the socket connects, not only at
   registration, so a DNS change cannot redirect a delivery to a private network.
+- **Larger thread pool in the image.** Node.js resolves host names in a small thread pool, where two slow
+  DNS servers would block every delivery. The image sets `UV_THREADPOOL_SIZE=64` to prevent it.
 
 ## Limitations
 
