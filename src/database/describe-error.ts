@@ -5,5 +5,9 @@ export function describeError(error: unknown): string {
     return error.cause?.message ?? 'Database query failed'
   }
 
+  if (error instanceof AggregateError) {
+    return error.errors.map(describeError).join(', ')
+  }
+
   return error instanceof Error ? error.message : 'Unknown error'
 }
