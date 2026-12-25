@@ -173,6 +173,8 @@ attempts, so use it to ignore duplicates.
   registration, so a DNS change cannot redirect a delivery to a private network.
 - **Larger thread pool in the image.** Node.js resolves host names in a small thread pool, where two slow
   DNS servers would block every delivery. The image sets `UV_THREADPOOL_SIZE=64` to prevent it.
+- **Payloads are opaque.** The default NestJS validation silently removes keys such as `constructor`. This
+  service turns that off, because it only stores and forwards payloads and never merges them.
 
 ## Limitations
 

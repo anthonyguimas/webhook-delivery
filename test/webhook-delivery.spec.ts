@@ -163,6 +163,24 @@ describe('Webhook delivery', () => {
     )
   })
 
+  it('delivers the payload without dropping any key', async () => {
+    const payload = JSON.parse(
+      '{"constructor":"Ferrari","prototype":"SF-26","nested":{"constructor":1,"__proto__":{"a":1}}}',
+    )
+
+    await createEndpoint('/hooks')
+
+    const response = await request('/events', { type: 'order.created', payload })
+    const { id } = (await response.json()) as AcceptedEventResponse
+
+    await waitForDeliveries(id, areFinished)
+
+    const received = respond.mock.calls[0]?.[0].body.toString() ?? '{}'
+
+    expect(Object.entries(JSON.parse(received).data).sort()).toEqual(Object.entries(payload).sort())
+    expect(received).toContain('"__proto__":{"a":1}')
+  })
+
   it('delivers on the third attempt with the same Webhook-Id', async () => {
     respond.mockReturnValueOnce(503).mockReturnValueOnce(503)
     await createEndpoint('/hooks')
