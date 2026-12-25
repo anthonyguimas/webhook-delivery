@@ -1,8 +1,15 @@
-import { Module } from '@nestjs/common'
+import { Module, StandardSchemaValidationPipe } from '@nestjs/common'
+import { APP_FILTER, APP_PIPE } from '@nestjs/core'
 import { ConfigModule } from './config/config.module'
 import { DatabaseModule } from './database/database.module'
+import { DatabaseExceptionFilter } from './database/database-exception.filter'
+import { EndpointsModule } from './modules/endpoints/endpoints.module'
 
 @Module({
-  imports: [ConfigModule, DatabaseModule],
+  imports: [ConfigModule, DatabaseModule, EndpointsModule],
+  providers: [
+    { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
+    { provide: APP_FILTER, useClass: DatabaseExceptionFilter },
+  ],
 })
 export class ApiModule {}
