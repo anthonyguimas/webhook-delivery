@@ -68,6 +68,10 @@ export class DeliverySender {
           resolve(response.statusCode ?? null)
           response.destroy()
         })
+        .on('upgrade', (response, socket) => {
+          resolve(response.statusCode ?? null)
+          socket.destroy()
+        })
         .on('error', reject)
         .end(body)
     })

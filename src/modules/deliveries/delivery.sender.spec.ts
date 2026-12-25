@@ -93,6 +93,16 @@ describe('DeliverySender', () => {
     expect(handleRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('does not hang when the endpoint switches protocols', async () => {
+    handleRequest.mockImplementation(({ socket }) => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+      )
+    })
+
+    expect(await send()).toMatchObject({ statusCode: 101, error: null })
+  })
+
   it('reports network errors', async () => {
     server.close()
     await once(server, 'close')
