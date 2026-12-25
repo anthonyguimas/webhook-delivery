@@ -35,6 +35,12 @@ describe('RetryPolicyService', () => {
     expect(decide(503, attempts)).toEqual({ status: 'pending', retryInMs })
   })
 
+  it('fails permanently when the address is blocked', () => {
+    const result = { statusCode: null, error: 'BLOCKED_ADDRESS', durationMs: 1 }
+
+    expect(policy.decide(result, 0)).toEqual({ status: 'failed' })
+  })
+
   it('fails when every attempt was used', () => {
     expect(decide(503, 2)).toEqual({ status: 'failed' })
   })

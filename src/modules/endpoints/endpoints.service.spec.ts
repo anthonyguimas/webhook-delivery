@@ -1,5 +1,6 @@
-import { NotFoundException } from '@nestjs/common'
+import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
+import { AddressGuardService } from './address-guard.service'
 import { type Endpoint, EndpointsRepository, type NewEndpoint } from './endpoints.repository'
 import { EndpointsService } from './endpoints.service'
 import { SecretCipherService } from './secret-cipher.service'
@@ -26,6 +27,7 @@ describe('EndpointsService', () => {
     update: jest.fn(async (): Promise<Endpoint | undefined> => storedEndpoint),
   }
   const secretCipher = { encrypt: jest.fn((secret: string) => `encrypted(${secret})`) }
+  const addressGuard = { pointsToBlockedAddress: jest.fn(async () => false) }
   let service: EndpointsService
 
   beforeEach(async () => {
@@ -36,6 +38,7 @@ describe('EndpointsService', () => {
         EndpointsService,
         { provide: EndpointsRepository, useValue: repository },
         { provide: SecretCipherService, useValue: secretCipher },
+        { provide: AddressGuardService, useValue: addressGuard },
       ],
     }).compile()
 
@@ -72,5 +75,18 @@ describe('EndpointsService', () => {
     await expect(service.update(storedEndpoint.id, { is_active: false })).rejects.toThrow(
       NotFoundException,
     )
+  })
+
+  it('refuses URLs that point to a blocked address', async () => {
+    const url = 'http://169.254.169.254/latest/meta-data'
+
+    addressGuard.pointsToBlockedAddress.mockResolvedValue(true)
+
+    await expect(service.create({ url, event_types: ['order.created'] })).rejects.toThrow(
+      BadRequestException,
+    )
+    await expect(service.update(storedEndpoint.id, { url })).rejects.toThrow(BadRequestException)
+    expect(repository.create).not.toHaveBeenCalled()
+    expect(repository.update).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
+import { AddressGuardService } from './address-guard.service'
 import { type Endpoint, EndpointsRepository } from './endpoints.repository'
 import type { CreateEndpointInput, UpdateEndpointInput } from './endpoints.schema'
 import { SecretCipherService } from './secret-cipher.service'
@@ -21,9 +22,12 @@ export class EndpointsService {
   constructor(
     private readonly repository: EndpointsRepository,
     private readonly secretCipher: SecretCipherService,
+    private readonly addressGuard: AddressGuardService,
   ) {}
 
   async create(input: CreateEndpointInput): Promise<CreatedEndpointResponse> {
+    await this.rejectBlockedAddress(input.url)
+
     const secret = `whsec_${randomBytes(32).toString('base64url')}`
     const endpoint = await this.repository.create({
       url: input.url,
@@ -41,6 +45,10 @@ export class EndpointsService {
   }
 
   async update(id: string, input: UpdateEndpointInput): Promise<EndpointResponse> {
+    if (input.url) {
+      await this.rejectBlockedAddress(input.url)
+    }
+
     const endpoint = await this.repository.update(id, {
       url: input.url,
       eventTypes: input.event_types,
@@ -52,6 +60,12 @@ export class EndpointsService {
     }
 
     return this.toResponse(endpoint)
+  }
+
+  private async rejectBlockedAddress(url: string): Promise<void> {
+    if (await this.addressGuard.pointsToBlockedAddress(new URL(url))) {
+      throw new BadRequestException('url must not point to a private or reserved address')
+    }
   }
 
   private toResponse(endpoint: Endpoint): EndpointResponse {

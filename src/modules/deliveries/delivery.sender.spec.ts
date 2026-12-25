@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net'
 import { buffer, text } from 'node:stream/consumers'
 import { stubConfig } from '../../../test/stub-config'
 import { testEvent } from '../../../test/test-data'
+import { AddressGuardService } from '../endpoints/address-guard.service'
 import { SecretCipherService } from '../endpoints/secret-cipher.service'
 import { DeliverySender } from './delivery.sender'
 import { signWebhook } from './webhook-signer'
@@ -17,10 +18,11 @@ import { signWebhook } from './webhook-signer'
 describe('DeliverySender', () => {
   const config = stubConfig({
     DELIVERY_TIMEOUT_MS: 200,
+    ALLOW_LOCAL_ENDPOINTS: true,
     SECRET_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   })
   const secretCipher = new SecretCipherService(config)
-  const sender = new DeliverySender(config, secretCipher)
+  const sender = new DeliverySender(config, secretCipher, new AddressGuardService(config))
   const handleRequest = jest.fn<void, Parameters<RequestListener>>()
   let server: Server
   let url: string
@@ -133,6 +135,25 @@ describe('DeliverySender', () => {
     const result = await send('/hooks', randomBytes(64).toString('base64'))
 
     expect(result).toMatchObject({ statusCode: null, error: expect.any(String) })
+    expect(handleRequest).not.toHaveBeenCalled()
+  })
+
+  it.each(['127.0.0.1', 'localhost'])('never connects to %s by default', async (host) => {
+    const strictConfig = stubConfig({ DELIVERY_TIMEOUT_MS: 200, ALLOW_LOCAL_ENDPOINTS: false })
+    const strictSender = new DeliverySender(
+      strictConfig,
+      secretCipher,
+      new AddressGuardService(strictConfig),
+    )
+    const result = await strictSender.send({
+      id: 'delivery',
+      attemptCount: 0,
+      url: url.replace('127.0.0.1', host),
+      secretCiphertext: secretCipher.encrypt('whsec_test'),
+      event: testEvent,
+    })
+
+    expect(result).toMatchObject({ statusCode: null, error: 'BLOCKED_ADDRESS' })
     expect(handleRequest).not.toHaveBeenCalled()
   })
 })

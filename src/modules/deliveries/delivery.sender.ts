@@ -3,6 +3,7 @@ import { request as httpsRequest } from 'node:https'
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import type { EnvConfig } from '../../config/env.config'
+import { AddressGuardService } from '../endpoints/address-guard.service'
 import { SecretCipherService } from '../endpoints/secret-cipher.service'
 import type { AttemptResult, ClaimedDelivery } from './deliveries.repository'
 import { signWebhook } from './webhook-signer'
@@ -12,6 +13,7 @@ export class DeliverySender {
   constructor(
     private readonly config: ConfigService<EnvConfig, true>,
     private readonly secretCipher: SecretCipherService,
+    private readonly addressGuard: AddressGuardService,
   ) {}
 
   async send(delivery: ClaimedDelivery): Promise<AttemptResult> {
@@ -50,7 +52,11 @@ export class DeliverySender {
       'webhook-signature': signWebhook(secret, { id: event.id, timestamp, body }),
     }
 
-    return this.post(new URL(url), body, { headers, signal })
+    const target = new URL(url)
+
+    this.addressGuard.assertLiteralAllowed(target)
+
+    return this.post(target, body, { headers, signal, lookup: this.addressGuard.lookup })
   }
 
   private post(url: URL, body: Buffer, options: RequestOptions): Promise<number | null> {

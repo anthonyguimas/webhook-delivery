@@ -19,6 +19,7 @@ export const envSchema = z.object({
     .transform((delays) => delays.split(','))
     .pipe(z.array(z.coerce.number<string>().int().positive())),
   RETRY_JITTER_RATIO: z.coerce.number().min(0).max(1).default(0.2),
+  ALLOW_LOCAL_ENDPOINTS: z.stringbool().default(false),
   HEALTH_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
 })
 
