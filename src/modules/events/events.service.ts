@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { NodePgDatabase } from 'drizzle-orm/node-postgres'
-import { DeliveriesRepository, type Delivery } from '../deliveries/deliveries.repository'
+import { DeliveriesRepository } from '../deliveries/deliveries.repository'
+import { type DeliveryResponse, toDeliveryResponse } from '../deliveries/delivery.response'
 import { type Event, EventsRepository } from './events.repository'
 import type { CreateEventInput } from './events.schema'
 import type { IdempotencyInput } from './idempotency.decorator'
@@ -15,14 +16,6 @@ export interface AcceptedEventResponse {
 export interface EventResponse extends AcceptedEventResponse {
   payload: unknown
   deliveries: DeliveryResponse[]
-}
-
-export interface DeliveryResponse {
-  id: string
-  endpoint_id: string
-  status: Delivery['status']
-  attempt_count: number
-  next_attempt_at: Date
 }
 
 @Injectable()
@@ -67,13 +60,7 @@ export class EventsService {
       type: event.type,
       payload: event.payload,
       created_at: event.createdAt,
-      deliveries: deliveries.map((delivery) => ({
-        id: delivery.id,
-        endpoint_id: delivery.endpointId,
-        status: delivery.status,
-        attempt_count: delivery.attemptCount,
-        next_attempt_at: delivery.nextAttemptAt,
-      })),
+      deliveries: deliveries.map(toDeliveryResponse),
     }
   }
 

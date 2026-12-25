@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { and, arrayContains, asc, eq, gt, lte, type SQL, sql } from 'drizzle-orm'
+import { and, arrayContains, asc, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm'
 import { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { DatabaseExecutor } from '../../database/database-executor'
 import { deliveries, deliveryAttempts, endpoints, events } from '../../database/schema'
@@ -48,6 +48,29 @@ export class DeliveriesRepository {
       .from(deliveries)
       .where(eq(deliveries.eventId, eventId))
       .orderBy(asc(deliveries.createdAt), asc(deliveries.id))
+  }
+
+  findPage(status: Delivery['status'], limit: number, cursor?: string): Promise<Delivery[]> {
+    return this.database
+      .select()
+      .from(deliveries)
+      .where(and(eq(deliveries.status, status), cursor ? this.isListedAfter(cursor) : undefined))
+      .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
+      .limit(limit)
+  }
+
+  async restartFailed(id: string): Promise<Delivery | undefined> {
+    const [delivery] = await this.database
+      .update(deliveries)
+      .set({ status: 'pending', attemptCount: 0, nextAttemptAt: sql`now()` })
+      .where(and(eq(deliveries.id, id), eq(deliveries.status, 'failed')))
+      .returning()
+
+    return delivery
+  }
+
+  async exists(id: string): Promise<boolean> {
+    return (await this.database.$count(deliveries, eq(deliveries.id, id))) > 0
   }
 
   async claimDue(limit: number, lockMs: number): Promise<string[]> {
@@ -148,6 +171,15 @@ export class DeliveriesRepository {
           ),
         )
     })
+  }
+
+  private isListedAfter(deliveryId: string): SQL {
+    const position = this.database
+      .select({ createdAt: deliveries.createdAt, id: deliveries.id })
+      .from(deliveries)
+      .where(eq(deliveries.id, deliveryId))
+
+    return sql`(${deliveries.createdAt}, ${deliveries.id}) < (${position})`
   }
 
   private millisecondsFromNow(milliseconds: number): SQL<Date> {
