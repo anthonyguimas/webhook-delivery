@@ -284,6 +284,16 @@ describe('Webhook delivery', () => {
     expect((await request(path, undefined, {}, method)).status).toBe(status)
   })
 
+  it('accepts only JSON bodies', async () => {
+    const response = await fetch(`${apiUrl}/events`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer integration-key' },
+      body: new URLSearchParams({ type: 'order.created', 'payload[order_id]': '42' }),
+    })
+
+    expect(response.status).toBe(400)
+  })
+
   it('creates one event for simultaneous requests with the same Idempotency-Key', async () => {
     const event = { type: 'order.created', payload: { order_id: 42 } }
     const responses = await Promise.all(
