@@ -359,10 +359,21 @@ describe('Webhook delivery', () => {
     expect(conflict.status).toBe(409)
   })
 
+  it('exposes metrics as plain text to authenticated clients', async () => {
+    await createEndpoint('/hooks')
+    await waitForDeliveries(await createEvent(), areFinished)
+
+    const response = await request('/metrics')
+
+    expect(response.headers.get('content-type')).toBe('text/plain; version=0.0.4; charset=utf-8')
+    expect(await response.text()).toContain('webhook_recent_attempts{result="succeeded"} 1\n')
+  })
+
   it('requires the API key everywhere except health', async () => {
     const withoutKey = { authorization: '' }
 
     expect((await request('/endpoints', undefined, withoutKey)).status).toBe(401)
+    expect((await request('/metrics', undefined, withoutKey)).status).toBe(401)
     expect((await request('/health', undefined, withoutKey)).status).toBe(200)
   })
 })

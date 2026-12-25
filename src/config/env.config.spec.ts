@@ -26,6 +26,7 @@ describe('envSchema', () => {
       RETRY_JITTER_RATIO: 0.2,
       ALLOW_LOCAL_ENDPOINTS: false,
       HEALTH_TIMEOUT_MS: 2000,
+      METRICS_WINDOW_MS: 300000,
     })
   })
 

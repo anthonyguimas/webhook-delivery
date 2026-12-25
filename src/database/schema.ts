@@ -101,5 +101,6 @@ export const deliveryAttempts = pgTable(
       table.deliveryId,
       table.attemptNumber,
     ),
+    index('delivery_attempts_created_at_idx').on(table.createdAt),
   ],
 )

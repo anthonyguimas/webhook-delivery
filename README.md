@@ -102,6 +102,7 @@ Every route except `/health` requires `Authorization: Bearer <API key>`.
 | `GET` | `/events/:id` | Shows an event and the state of its deliveries |
 | `GET` | `/deliveries?status=failed` | Lists deliveries by status; accepts `limit` and `cursor` |
 | `POST` | `/deliveries/:id/retry` | Restarts a failed delivery |
+| `GET` | `/metrics` | Reports queue, latency and failure metrics in the Prometheus text format |
 | `GET` | `/health` | Reports PostgreSQL and Redis; `503` only when PostgreSQL is down |
 
 `POST /events` accepts an `Idempotency-Key` header. Repeating a key with the same request body returns
@@ -111,6 +112,20 @@ Event types match exactly. There are no wildcards.
 
 Limits: request bodies up to 100 kB of JSON, payloads up to 100 levels of nesting, event types up to 255
 characters, and URLs up to 2048 characters, without a user name or password.
+
+## Metrics
+
+`GET /metrics` can be scraped by Prometheus, with the API key as the bearer token.
+
+| Metric | Meaning |
+| --- | --- |
+| `webhook_deliveries{status}` | Deliveries that are `pending`, `processing` or `failed` now |
+| `webhook_oldest_due_delivery_age_seconds` | How far behind the worker is |
+| `webhook_recent_attempts{result}` | `succeeded` (`2xx`), `rejected` (another status), `unreachable` (no response) or `unfinished` |
+| `webhook_recent_attempt_duration_seconds{percentile}` | How long endpoints take to answer |
+| `webhook_recent_first_attempt_delay_seconds{percentile}` | How long events wait for their first attempt |
+
+The `recent` metrics cover the last five minutes (`METRICS_WINDOW_MS`).
 
 ## Receiving webhooks
 
@@ -166,6 +181,8 @@ attempts, so use it to ignore duplicates.
 - **Limit per endpoint.** At most `ENDPOINT_CONCURRENCY` deliveries (3 by default) are in progress for one
   endpoint, so a slow one cannot occupy the whole worker. The rest wait in PostgreSQL. Each finished
   delivery wakes the publisher, so a fast endpoint does not wait for the next polling cycle.
+- **Metrics from PostgreSQL.** The API and the worker need no shared counters, and a restart loses nothing.
+  Rates cover a recent window, so reading them does not get slower as the history grows.
 - **Lock expiry.** If a worker dies, its deliveries return to `pending` when `locked_until` passes. If it
   was only slow, its late success still counts, but a late failure cannot override a newer attempt.
 - **Attempts are counted before sending.** A delivery that keeps crashing the worker still stops at the

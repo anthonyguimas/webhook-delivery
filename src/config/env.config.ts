@@ -23,6 +23,7 @@ export const envSchema = z.object({
   RETRY_JITTER_RATIO: z.coerce.number().min(0).max(1).default(0.2),
   ALLOW_LOCAL_ENDPOINTS: z.stringbool().default(false),
   HEALTH_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  METRICS_WINDOW_MS: z.coerce.number().int().positive().default(300000),
 })
 
 export type EnvConfig = z.infer<typeof envSchema>

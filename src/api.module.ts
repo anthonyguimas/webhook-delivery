@@ -7,10 +7,18 @@ import { DatabaseExceptionFilter } from './database/database-exception.filter'
 import { EndpointsModule } from './modules/endpoints/endpoints.module'
 import { EventsModule } from './modules/events/events.module'
 import { HealthModule } from './modules/health/health.module'
+import { MetricsModule } from './modules/metrics/metrics.module'
 import { SchemaValidationPipe } from './schema-validation.pipe'
 
 @Module({
-  imports: [ConfigModule, DatabaseModule, EndpointsModule, EventsModule, HealthModule],
+  imports: [
+    ConfigModule,
+    DatabaseModule,
+    EndpointsModule,
+    EventsModule,
+    HealthModule,
+    MetricsModule,
+  ],
   providers: [
     { provide: APP_GUARD, useClass: ApiKeyGuard },
     { provide: APP_PIPE, useClass: SchemaValidationPipe },
