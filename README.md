@@ -1,55 +1,193 @@
 # Webhook Delivery Service
 
-Receives events through an HTTP API and delivers them to every subscribed webhook endpoint.
+Receives events through an HTTP API and delivers them to every subscribed webhook endpoint. When an
+endpoint fails, the delivery is retried with backoff without losing the event or holding back
+deliveries to other endpoints.
 
-PostgreSQL is the source of truth and Redis only transports work. `POST /events` stores the event and
-its deliveries in a single transaction and never talks to Redis (transactional outbox).
+Built with TypeScript, NestJS, PostgreSQL (Drizzle ORM), BullMQ and Redis.
+
+## How it works
+
+```mermaid
+flowchart LR
+    client([Client]) -->|POST /events| api[API]
+    api -->|event + deliveries<br/>one transaction| db[(PostgreSQL)]
+
+    subgraph worker [Worker]
+        publisher[Publisher]
+        consumer[Consumer]
+    end
+
+    db -->|claims due deliveries<br/>SKIP LOCKED| publisher
+    publisher -->|delivery id| queue[(Redis / BullMQ)]
+    queue --> consumer
+    consumer -->|signed POST| endpoint([Endpoint])
+    consumer -->|attempt + next status| db
+```
+
+1. `POST /events` stores the event and one `pending` delivery per active, subscribed endpoint in a
+   single transaction, then answers `202`. It never talks to Redis.
+2. The publisher claims due deliveries, marks them `processing` with a lock expiry and enqueues them.
+3. The consumer signs and sends the request, then records the attempt.
+4. The delivery becomes `succeeded`, `failed`, or `pending` again with a later `next_attempt_at`.
 
 ## Running
 
 Requires Docker with Compose.
 
-```bash
-cp .env.example .env
-```
+1. Create the configuration file:
 
-Set `SECRET_ENCRYPTION_KEY` in `.env` to the output of `openssl rand -base64 32`, then start
-everything:
+   ```bash
+   cp .env.example .env
+   ```
 
-```bash
-docker compose up --build
-```
+2. Generate an API key. Keep the printed key: only its hash is stored.
+
+   ```bash
+   API_KEY=$(openssl rand -hex 32)
+   echo "API key: $API_KEY"
+   printf %s "$API_KEY" | openssl dgst -sha256 -r | cut -d' ' -f1
+   ```
+
+3. In `.env`, set `API_KEY_HASH` to the hash printed above and `SECRET_ENCRYPTION_KEY` to the output
+   of `openssl rand -base64 32`. To try the service against a receiver on your own machine, also set
+   `ALLOW_LOCAL_ENDPOINTS=true`.
+
+4. Start everything. Migrations run before the API and the worker:
+
+   ```bash
+   docker compose up --build
+   ```
 
 The API listens on `http://localhost:3000`.
 
-## Trying it
+### Trying it
 
-Start a receiver on your machine:
+Start a receiver in another terminal:
 
 ```bash
-node -e "require('http').createServer((q, s) => { q.pipe(process.stdout); s.end() }).listen(4000)"
+node -e "require('http').createServer((q, s) => { console.log(q.headers); q.pipe(process.stdout); s.end() }).listen(4000)"
 ```
 
-Register it as an endpoint. The signing `secret` is returned only in this response:
+In the terminal where `API_KEY` is set, register the receiver. The signing `secret` is returned only
+in this response:
 
 ```bash
-curl -X POST localhost:3000/endpoints -H 'content-type: application/json' \
+curl -X POST localhost:3000/endpoints \
+  -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
   -d '{"url":"http://host.docker.internal:4000","event_types":["order.created"]}'
 ```
 
 Send an event, then use the returned `id` to follow its deliveries:
 
 ```bash
-curl -X POST localhost:3000/events -H 'content-type: application/json' \
+curl -X POST localhost:3000/events \
+  -H "Authorization: Bearer $API_KEY" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-42' \
   -d '{"type":"order.created","payload":{"order_id":42}}'
 
-curl localhost:3000/events/<id>
+curl -H "Authorization: Bearer $API_KEY" localhost:3000/events/<id>
 ```
+
+## API
+
+Every route except `/health` requires `Authorization: Bearer <API key>`.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `POST` | `/endpoints` | Registers an endpoint and returns its `secret` once |
+| `GET` | `/endpoints` | Lists endpoints, without the `secret` |
+| `PATCH` | `/endpoints/:id` | Changes `url`, `event_types` or `is_active` |
+| `POST` | `/events` | Accepts an event and answers `202` |
+| `GET` | `/events/:id` | Shows an event and the state of its deliveries |
+| `GET` | `/deliveries?status=failed` | Lists deliveries by status; accepts `limit` and `cursor` |
+| `POST` | `/deliveries/:id/retry` | Restarts a failed delivery |
+| `GET` | `/health` | Reports PostgreSQL and Redis; `503` only when PostgreSQL is down |
+
+`POST /events` accepts an `Idempotency-Key` header. Repeating a key with the same request body returns
+the original event; reusing it with a different body returns `409`. Bodies are compared byte by byte.
+
+Event types match exactly. There are no wildcards.
+
+## Receiving webhooks
+
+```http
+POST /your-path
+Content-Type: application/json
+Webhook-Id: 57d26553-aad6-435a-be2b-c72713729b0e
+Webhook-Timestamp: 1766685600
+Webhook-Signature: v1=<hex HMAC-SHA256>
+
+{"id":"57d26553-…","type":"order.created","created_at":"2026-12-25T18:00:00.000Z","data":{"order_id":42}}
+```
+
+To verify a request, compute the HMAC-SHA256 of `<Webhook-Id>.<Webhook-Timestamp>.<raw body>` with the
+full `secret` (including `whsec_`) as the key, and compare it in constant time. Use the raw body bytes,
+not re-serialized JSON, and reject old timestamps.
+
+```js
+const { createHmac, timingSafeEqual } = require('node:crypto')
+
+function isValid(secret, headers, rawBody) {
+  const expected = createHmac('sha256', secret)
+    .update(`${headers['webhook-id']}.${headers['webhook-timestamp']}.`)
+    .update(rawBody)
+    .digest()
+  const received = Buffer.from(headers['webhook-signature'].replace('v1=', ''), 'hex')
+
+  return received.length === expected.length && timingSafeEqual(received, expected)
+}
+```
+
+Delivery is at least once and unordered. `Webhook-Id` is the event id and stays the same across
+attempts, so use it to ignore duplicates.
+
+| Response | Result |
+| --- | --- |
+| `2xx` | Succeeded |
+| Network error, timeout (10 s), `408`, `429`, `5xx` | Retried after about 10 s, 30 s, 2 min, 10 min and 1 h |
+| Anything else, including redirects | Failed permanently |
+
+## Design decisions
+
+- **Transactional outbox.** The `deliveries` table is the outbox. An event can never be stored without
+  its deliveries, and losing Redis only delays them.
+- **Claiming with `FOR UPDATE SKIP LOCKED`.** Several workers can publish at once without claiming the
+  same delivery or waiting for each other.
+- **The publisher marks deliveries as `processing`.** If the consumer did it, a delivery waiting in the
+  queue would still be `pending` and would be enqueued again on the next cycle.
+- **One scheduler.** `next_attempt_at` in PostgreSQL decides every retry. BullMQ retries and stalled job
+  recovery are off.
+- **Bounded queue.** The publisher only claims what fits in the queue, so locks do not expire while
+  deliveries wait, and nothing is claimed while Redis is down.
+- **Lock expiry.** If a worker dies, its deliveries return to `pending` when `locked_until` passes. If it
+  was only slow, the first recorded outcome wins.
+- **Secrets.** Endpoint secrets are encrypted with AES-256-GCM because signing needs the original value.
+  The API key is only compared, so its SHA-256 hash is enough.
+- **SSRF protection at connection time.** The address is checked when the socket connects, not only at
+  registration, so a DNS change cannot redirect a delivery to a private network.
+
+## Limitations
+
+- A crash between sending a request and recording it causes a duplicate delivery.
+- Recovery after a crash waits for `locked_until`, five minutes by default.
+- There is a single API key and no tenant separation.
+- Endpoint secrets and the encryption key cannot be rotated yet.
+- Deactivating an endpoint stops new deliveries, but the ones already created are still attempted.
+- Integers above 2^53 in payloads lose precision, because JSON is parsed as JavaScript numbers.
+- There is no per-endpoint rate limit: many slow deliveries to one endpoint can occupy the worker.
 
 ## Development
 
-Requires Node.js 24.9 or later, plus PostgreSQL and Redis reachable at the URLs in `.env`. The tests
-use the database in `TEST_DATABASE_URL`, which must already exist and is cleared on every run.
+Requires Node.js 24.9 or later. With `.env` configured as above, start PostgreSQL and Redis and create
+the test database:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres redis
+docker compose exec postgres createdb -U postgres webhook_delivery_test
+```
+
+Then install, migrate and run the two processes in separate terminals:
 
 ```bash
 npm ci
@@ -59,13 +197,17 @@ npm run start:api
 npm run start:worker
 ```
 
+Checks:
+
 ```bash
 npm run lint
 npm run typecheck
 npm test
 ```
 
-## Status
+The tests use real PostgreSQL and Redis instances and clear `TEST_DATABASE_URL` on every run. Its
+database name must end in `_test`.
 
-Work in progress. Retries, idempotency, API keys, request signing and SSRF protection are not
-implemented yet, so do not expose this service to untrusted networks.
+After changing `src/database/schema.ts`, run `npm run db:generate` to create a migration.
+
+Every setting and its default is in [`.env.example`](.env.example).
