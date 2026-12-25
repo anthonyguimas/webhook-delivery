@@ -11,5 +11,5 @@ export function createTestPool(): Pool {
 }
 
 export async function clearTables(pool: Pool): Promise<void> {
-  await pool.query('truncate endpoints, events cascade')
+  await pool.query('truncate deliveries, delivery_attempts, endpoints, events')
 }

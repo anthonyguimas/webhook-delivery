@@ -209,6 +209,12 @@ export class DeliveriesRepository {
     outcome: DeliveryOutcome,
   ): Promise<boolean> {
     return this.database.transaction(async (transaction) => {
+      const [delivery] = await transaction
+        .select({ status: deliveries.status })
+        .from(deliveries)
+        .where(eq(deliveries.id, id))
+        .for('update')
+
       await transaction
         .update(deliveryAttempts)
         .set(result)
@@ -219,11 +225,6 @@ export class DeliveriesRepository {
           ),
         )
 
-      const [delivery] = await transaction
-        .select({ status: deliveries.status })
-        .from(deliveries)
-        .where(eq(deliveries.id, id))
-        .for('update')
       const laterAttempts = await transaction.$count(
         deliveryAttempts,
         and(eq(deliveryAttempts.deliveryId, id), gt(deliveryAttempts.attemptNumber, attemptNumber)),
