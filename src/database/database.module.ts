@@ -8,7 +8,10 @@ function createPool(config: ConfigService<EnvConfig, true>): Pool {
   const logger = new Logger(DatabaseModule.name)
   const pool = new Pool({ connectionString: config.get('DATABASE_URL', { infer: true }) })
 
-  pool.on('error', (error) => logger.error(`Idle connection failed: ${error.message}`))
+  pool.on('error', () => undefined)
+  pool.on('connect', (client) => {
+    client.on('error', (error) => logger.error(`Database connection failed: ${error.message}`))
+  })
 
   return pool
 }
