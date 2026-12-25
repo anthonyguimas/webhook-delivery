@@ -6,7 +6,14 @@ import type { EnvConfig } from '../config/env.config'
 
 function createPool(config: ConfigService<EnvConfig, true>): Pool {
   const logger = new Logger(DatabaseModule.name)
-  const pool = new Pool({ connectionString: config.get('DATABASE_URL', { infer: true }) })
+  const timeoutMs = config.get('DATABASE_TIMEOUT_MS', { infer: true })
+  const pool = new Pool({
+    connectionString: config.get('DATABASE_URL', { infer: true }),
+    connectionTimeoutMillis: timeoutMs,
+    statement_timeout: timeoutMs,
+    idle_in_transaction_session_timeout: timeoutMs,
+    keepAlive: true,
+  })
 
   pool.on('error', () => undefined)
   pool.on('connect', (client) => {

@@ -3,6 +3,7 @@ import { z } from 'zod'
 export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  DATABASE_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   API_KEY_HASH: z.string().regex(/^[a-f0-9]{64}$/, 'must be a SHA-256 hash in lowercase hex'),
   SECRET_ENCRYPTION_KEY: z

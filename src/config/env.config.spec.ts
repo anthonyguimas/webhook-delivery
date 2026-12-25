@@ -15,6 +15,7 @@ describe('envSchema', () => {
   it('applies defaults to optional variables', () => {
     expect(envSchema.parse(buildEnv())).toMatchObject({
       PORT: 3000,
+      DATABASE_TIMEOUT_MS: 10000,
       PUBLISHER_INTERVAL_MS: 1000,
       QUEUE_CAPACITY: 100,
       WORKER_CONCURRENCY: 10,

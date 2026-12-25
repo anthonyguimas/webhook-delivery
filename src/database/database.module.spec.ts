@@ -20,6 +20,12 @@ describe('DatabaseModule', () => {
   afterEach(() => module.close())
   afterAll(() => adminPool.end())
 
+  it('cancels a query that takes too long', async () => {
+    await expect(database.execute(sql`select pg_sleep(3)`)).rejects.toMatchObject({
+      cause: { code: '57014' },
+    })
+  })
+
   it('survives losing the connection between two queries of a transaction', async () => {
     const transaction = database.transaction(async (executor) => {
       const { rows } = await executor.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)

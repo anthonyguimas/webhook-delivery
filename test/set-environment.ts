@@ -9,4 +9,5 @@ Object.assign(process.env, {
   PUBLISHER_INTERVAL_MS: '50',
   RETRY_DELAYS_MS: '50,50',
   DELIVERY_TIMEOUT_MS: '500',
+  DATABASE_TIMEOUT_MS: '1000',
 })
