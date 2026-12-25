@@ -3,8 +3,7 @@ import { Logger } from '@nestjs/common'
 import type { Job } from 'bullmq'
 import { DELIVERY_QUEUE } from '../../consts'
 import { describeError } from '../../database/describe-error'
-import { DeliveriesRepository } from './deliveries.repository'
-import type { DeliveryJob } from './delivery.publisher'
+import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
 import { DeliverySender } from './delivery.sender'
 import { RetryPolicyService } from './retry-policy.service'
 
@@ -20,8 +19,8 @@ export class DeliveryProcessor extends WorkerHost {
     super()
   }
 
-  async process({ data }: Pick<Job<DeliveryJob>, 'data'>): Promise<void> {
-    const delivery = await this.repository.findClaimed(data.deliveryId)
+  async process({ data }: Pick<Job<DeliveryClaim>, 'data'>): Promise<void> {
+    const delivery = await this.repository.startAttempt(data)
 
     if (!delivery) {
       return
@@ -30,14 +29,14 @@ export class DeliveryProcessor extends WorkerHost {
     const result = await this.sender.send(delivery)
     const outcome = this.retryPolicy.decide(result, delivery.attemptCount)
 
-    await this.repository.recordAttempt(delivery, result, outcome)
+    await this.repository.finishAttempt(delivery, result, outcome)
     this.logger.log(
       `Delivery ${delivery.id} ${outcome.status}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
     )
   }
 
   @OnWorkerEvent('failed')
-  onFailed(job: Job<DeliveryJob> | undefined, error: Error): void {
+  onFailed(job: Job<DeliveryClaim> | undefined, error: Error): void {
     this.logger.error(`Delivery ${job?.data.deliveryId} not processed: ${describeError(error)}`)
   }
 

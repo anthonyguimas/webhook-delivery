@@ -5,16 +5,20 @@ import { stubConfig } from '../../../test/stub-config'
 import { createDeliveries } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
 import { deliveries } from '../../database/schema'
-import { DeliveriesRepository } from './deliveries.repository'
-import { type DeliveryJob, DeliveryPublisher } from './delivery.publisher'
+import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
+import { DeliveryPublisher } from './delivery.publisher'
 
 describe('DeliveryPublisher', () => {
   const pool = createTestPool()
   const database = drizzle(pool)
-  const config = stubConfig({ QUEUE_CAPACITY: 100, DELIVERY_LOCK_MS: 300000 })
+  const config = stubConfig({
+    QUEUE_CAPACITY: 100,
+    DELIVERY_LOCK_MS: 300000,
+    RETRY_DELAYS_MS: [60000, 120000],
+  })
   const getWaitingCount = jest.fn()
   const addBulk = jest.fn()
-  const queue = { getWaitingCount, addBulk } as unknown as Queue<DeliveryJob>
+  const queue = { getWaitingCount, addBulk } as unknown as Queue<DeliveryClaim>
 
   function createPublisher(): DeliveryPublisher {
     return new DeliveryPublisher(queue, new DeliveriesRepository(database), config)
@@ -22,7 +26,7 @@ describe('DeliveryPublisher', () => {
 
   function enqueuedIds(): string[] {
     return addBulk.mock.calls.flatMap(([jobs]) =>
-      jobs.map(({ data }: { data: DeliveryJob }) => data.deliveryId),
+      jobs.map(({ data }: { data: DeliveryClaim }) => data.deliveryId),
     )
   }
 
@@ -112,6 +116,37 @@ describe('DeliveryPublisher', () => {
     await publisher.publishDue()
 
     expect(enqueuedIds()).toEqual([deliveryId])
+  })
+
+  it('gives up on a delivery whose worker died during the last attempt', async () => {
+    await createDeliveries(database, 1, {
+      status: 'processing',
+      attemptCount: 3,
+      lockedUntil: new Date(Date.now() - 1000),
+    })
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+    await createPublisher().releaseExpired()
+
+    expect(await database.select().from(deliveries)).toEqual([
+      expect.objectContaining({ status: 'failed', attemptCount: 3, lockedUntil: null }),
+    ])
+  })
+
+  it('recovers deliveries that were claimed but never reached the queue', async () => {
+    const [deliveryId] = await createDeliveries(database, 1)
+    const publisher = createPublisher()
+
+    addBulk.mockRejectedValueOnce(new Error('Connection is closed'))
+    await expect(publisher.publishDue()).rejects.toThrow('Connection is closed')
+    await database.update(deliveries).set({ lockedUntil: new Date(0) })
+    addBulk.mockClear()
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation()
+    await publisher.releaseExpired()
+    await publisher.publishDue()
+
+    expect(addBulk).toHaveBeenCalledWith([
+      expect.objectContaining({ data: { deliveryId, attemptCount: 0 } }),
+    ])
   })
 
   it('keeps deliveries that are still locked', async () => {

@@ -6,8 +6,8 @@ describe('RetryPolicyService', () => {
     stubConfig({ RETRY_DELAYS_MS: [1000, 2000], RETRY_JITTER_RATIO: 0.2 }),
   )
 
-  function decide(statusCode: number | null, previousAttempts = 0) {
-    return policy.decide({ statusCode, error: null, durationMs: 1 }, previousAttempts)
+  function decide(statusCode: number | null, attemptCount = 1) {
+    return policy.decide({ statusCode, error: null, durationMs: 1 }, attemptCount)
   }
 
   afterEach(() => jest.restoreAllMocks())
@@ -25,23 +25,23 @@ describe('RetryPolicyService', () => {
   })
 
   it.each([
-    [0, 0, 1000],
-    [0, 1, 1200],
-    [1, 0, 2000],
-    [1, 0.5, 2200],
-  ])('after %i previous attempts and random %d waits %i ms', (attempts, random, retryInMs) => {
+    [1, 0, 1000],
+    [1, 1, 1200],
+    [2, 0, 2000],
+    [2, 0.5, 2200],
+  ])('after attempt %i and random %d waits %i ms', (attemptCount, random, retryInMs) => {
     jest.spyOn(Math, 'random').mockReturnValue(random)
 
-    expect(decide(503, attempts)).toEqual({ status: 'pending', retryInMs })
+    expect(decide(503, attemptCount)).toEqual({ status: 'pending', retryInMs })
   })
 
   it('fails permanently when the address is blocked', () => {
     const result = { statusCode: null, error: 'BLOCKED_ADDRESS', durationMs: 1 }
 
-    expect(policy.decide(result, 0)).toEqual({ status: 'failed' })
+    expect(policy.decide(result, 1)).toEqual({ status: 'failed' })
   })
 
   it('fails when every attempt was used', () => {
-    expect(decide(503, 2)).toEqual({ status: 'failed' })
+    expect(decide(503, 3)).toEqual({ status: 'failed' })
   })
 })

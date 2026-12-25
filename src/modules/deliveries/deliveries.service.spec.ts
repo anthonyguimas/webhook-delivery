@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { createDeliveries } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
 import { deliveries, deliveryAttempts } from '../../database/schema'
-import { DeliveriesRepository } from './deliveries.repository'
+import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
 import { DeliveriesService } from './deliveries.service'
 
 describe('DeliveriesService', () => {
@@ -46,27 +46,22 @@ describe('DeliveriesService', () => {
       status: 'failed',
       attemptCount: 1,
     })
-    const result = { statusCode: 200, error: null, durationMs: 1 }
-
     await database.insert(deliveryAttempts).values({ deliveryId, attemptNumber: 1, durationMs: 1 })
 
     expect(await service.retry(deliveryId)).toMatchObject({ status: 'pending', attempt_count: 0 })
 
-    await repository.claimDue(1, 60000)
+    const [claim] = await repository.claimDue(1, 60000)
 
-    const claimed = await repository.findClaimed(deliveryId)
-
-    if (!claimed) {
-      throw new Error('Delivery was not claimed')
-    }
-
-    await repository.recordAttempt(claimed, result, { status: 'succeeded' })
+    expect(await repository.startAttempt(claim as DeliveryClaim)).toMatchObject({
+      attemptCount: 1,
+      attemptNumber: 2,
+    })
 
     const attempts = await database.select().from(deliveryAttempts)
 
     expect(attempts.map(({ attemptNumber }) => attemptNumber).sort()).toEqual([1, 2])
     expect(await database.select().from(deliveries)).toEqual([
-      expect.objectContaining({ status: 'succeeded', attemptCount: 1 }),
+      expect.objectContaining({ status: 'processing', attemptCount: 1 }),
     ])
   })
 

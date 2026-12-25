@@ -1,11 +1,10 @@
 import { Logger } from '@nestjs/common'
-import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { stubConfig } from '../../../test/stub-config'
 import { createDeliveries, testEvent } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
 import { deliveries, deliveryAttempts } from '../../database/schema'
-import { DeliveriesRepository } from './deliveries.repository'
+import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
 import { DeliveryProcessor } from './delivery.processor'
 import type { DeliverySender } from './delivery.sender'
 import { RetryPolicyService } from './retry-policy.service'
@@ -23,18 +22,26 @@ describe('DeliveryProcessor', () => {
 
   async function createDelivery(
     overrides: Partial<typeof deliveries.$inferInsert> = {},
-  ): Promise<string> {
+  ): Promise<DeliveryClaim> {
     const [deliveryId = ''] = await createDeliveries(database, 1, {
       status: 'processing',
       lockedUntil: new Date(Date.now() + 60000),
       ...overrides,
     })
 
-    return deliveryId
+    return { deliveryId, attemptCount: overrides.attemptCount ?? 0 }
   }
 
-  async function findDelivery(id: string) {
-    const [delivery] = await database.select().from(deliveries).where(eq(deliveries.id, id))
+  async function reclaim(): Promise<DeliveryClaim> {
+    await database.update(deliveries).set({ status: 'pending', nextAttemptAt: new Date(0) })
+
+    const [claim] = await repository.claimDue(1, 60000)
+
+    return claim as DeliveryClaim
+  }
+
+  async function findDelivery() {
+    const [delivery] = await database.select().from(deliveries)
 
     return delivery
   }
@@ -53,16 +60,16 @@ describe('DeliveryProcessor', () => {
     [404, 'failed'],
     [503, 'pending'],
   ])('records a %i response and leaves the delivery %s', async (statusCode, status) => {
-    const deliveryId = await createDelivery()
+    const claim = await createDelivery()
 
     send.mockResolvedValue({ statusCode, error: null, durationMs: 12 })
-    await processor.process({ data: { deliveryId } })
+    await processor.process({ data: claim })
 
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ event: testEvent }))
     expect(await database.select().from(deliveryAttempts)).toEqual([
-      expect.objectContaining({ deliveryId, attemptNumber: 1, statusCode, durationMs: 12 }),
+      expect.objectContaining({ attemptNumber: 1, statusCode, durationMs: 12 }),
     ])
-    expect(await findDelivery(deliveryId)).toMatchObject({
+    expect(await findDelivery()).toMatchObject({
       status,
       attemptCount: 1,
       lockedUntil: null,
@@ -70,12 +77,12 @@ describe('DeliveryProcessor', () => {
   })
 
   it('schedules the next attempt after the configured delay', async () => {
-    const deliveryId = await createDelivery()
+    const claim = await createDelivery()
 
     send.mockResolvedValue({ statusCode: null, error: 'ECONNREFUSED', durationMs: 1 })
-    await processor.process({ data: { deliveryId } })
+    await processor.process({ data: claim })
 
-    const delivery = await findDelivery(deliveryId)
+    const delivery = await findDelivery()
     const waitMs = (delivery?.nextAttemptAt.getTime() ?? 0) - Date.now()
 
     expect(waitMs).toBeGreaterThan(55000)
@@ -83,53 +90,57 @@ describe('DeliveryProcessor', () => {
   })
 
   it('delivers on the third attempt after two failures', async () => {
-    const deliveryId = await createDelivery()
+    await createDelivery()
 
     for (const statusCode of [503, 503, 200]) {
       send.mockResolvedValueOnce({ statusCode, error: null, durationMs: 1 })
-      await processor.process({ data: { deliveryId } })
-      await database.update(deliveries).set({ nextAttemptAt: new Date(0) })
-      await repository.claimDue(1, 60000)
+      await processor.process({ data: await reclaim() })
     }
 
     const attempts = await database.select().from(deliveryAttempts)
 
-    expect(await findDelivery(deliveryId)).toMatchObject({ status: 'succeeded', attemptCount: 3 })
+    expect(await findDelivery()).toMatchObject({ status: 'succeeded', attemptCount: 3 })
     expect(attempts.map(({ attemptNumber }) => attemptNumber).sort()).toEqual([1, 2, 3])
   })
 
   it('fails after the last configured attempt', async () => {
-    const deliveryId = await createDelivery({ attemptCount: 2 })
+    const claim = await createDelivery({ attemptCount: 2 })
 
     send.mockResolvedValue({ statusCode: 503, error: null, durationMs: 1 })
-    await processor.process({ data: { deliveryId } })
+    await processor.process({ data: claim })
 
-    expect(await findDelivery(deliveryId)).toMatchObject({ status: 'failed', attemptCount: 3 })
+    expect(await findDelivery()).toMatchObject({ status: 'failed', attemptCount: 3 })
   })
 
   it.each([
     ['not claimed', { status: 'pending' as const }],
     ['claimed with an expired lock', { lockedUntil: new Date(0) }],
   ])('does not send a delivery that is %s', async (_description, overrides) => {
-    const deliveryId = await createDelivery(overrides)
+    const claim = await createDelivery(overrides)
 
-    await processor.process({ data: { deliveryId } })
+    await processor.process({ data: claim })
 
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('keeps the first outcome when a slow worker reports after losing its lock', async () => {
-    const deliveryId = await createDelivery()
+  it('sends a claimed delivery only once when its job is duplicated', async () => {
+    const claim = await createDelivery()
 
-    send.mockImplementationOnce(async () => {
-      send.mockResolvedValueOnce({ statusCode: 200, error: null, durationMs: 1 })
-      await processor.process({ data: { deliveryId } })
+    send.mockResolvedValue({ statusCode: 200, error: null, durationMs: 1 })
+    await Promise.all([processor.process({ data: claim }), processor.process({ data: claim })])
 
-      return { statusCode: 503, error: null, durationMs: 9000 }
-    })
-    await processor.process({ data: { deliveryId } })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
 
-    expect(await findDelivery(deliveryId)).toMatchObject({ status: 'succeeded', attemptCount: 1 })
-    expect(await database.$count(deliveryAttempts)).toBe(2)
+  it('counts an attempt whose result was never recorded', async () => {
+    const claim = await createDelivery()
+
+    send.mockRejectedValue(new Error('Worker crashed'))
+    await expect(processor.process({ data: claim })).rejects.toThrow('Worker crashed')
+
+    expect(await findDelivery()).toMatchObject({ status: 'processing', attemptCount: 1 })
+    expect(await database.select().from(deliveryAttempts)).toEqual([
+      expect.objectContaining({ attemptNumber: 1, statusCode: null, durationMs: null }),
+    ])
   })
 })

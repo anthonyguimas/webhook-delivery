@@ -11,11 +11,7 @@ import { Queue } from 'bullmq'
 import type { EnvConfig } from '../../config/env.config'
 import { DELIVERY_QUEUE } from '../../consts'
 import { describeError } from '../../database/describe-error'
-import { DeliveriesRepository } from './deliveries.repository'
-
-export interface DeliveryJob {
-  deliveryId: string
-}
+import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
 
 @Injectable()
 export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestroy {
@@ -24,7 +20,7 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
   private running = Promise.resolve()
 
   constructor(
-    @InjectQueue(DELIVERY_QUEUE) private readonly queue: Queue<DeliveryJob>,
+    @InjectQueue(DELIVERY_QUEUE) private readonly queue: Queue<DeliveryClaim>,
     private readonly repository: DeliveriesRepository,
     private readonly config: ConfigService<EnvConfig, true>,
   ) {}
@@ -48,15 +44,14 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
     }
 
     const lockMs = this.config.get('DELIVERY_LOCK_MS', { infer: true })
-    const deliveryIds = await this.repository.claimDue(available, lockMs)
+    const claims = await this.repository.claimDue(available, lockMs)
 
-    await this.queue.addBulk(
-      deliveryIds.map((deliveryId) => ({ name: DELIVERY_QUEUE, data: { deliveryId } })),
-    )
+    await this.queue.addBulk(claims.map((claim) => ({ name: DELIVERY_QUEUE, data: claim })))
   }
 
   async releaseExpired(): Promise<void> {
-    const releasedCount = await this.repository.releaseExpired()
+    const maxAttempts = this.config.get('RETRY_DELAYS_MS', { infer: true }).length + 1
+    const releasedCount = await this.repository.releaseExpired(maxAttempts)
 
     if (releasedCount > 0) {
       this.logger.warn(`Released ${releasedCount} deliveries with an expired lock`)

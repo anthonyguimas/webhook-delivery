@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config'
 import type { EnvConfig } from '../../config/env.config'
 import { AddressGuardService } from '../endpoints/address-guard.service'
 import { SecretCipherService } from '../endpoints/secret-cipher.service'
-import type { AttemptResult, ClaimedDelivery } from './deliveries.repository'
+import type { AttemptResult, StartedDelivery } from './deliveries.repository'
 import { signWebhook } from './webhook-signer'
 
 @Injectable()
@@ -16,7 +16,7 @@ export class DeliverySender {
     private readonly addressGuard: AddressGuardService,
   ) {}
 
-  async send(delivery: ClaimedDelivery): Promise<AttemptResult> {
+  async send(delivery: StartedDelivery): Promise<AttemptResult> {
     const signal = AbortSignal.timeout(this.config.get('DELIVERY_TIMEOUT_MS', { infer: true }))
     const startedAt = performance.now()
     const response = await this.deliver(delivery, signal).then(
@@ -31,7 +31,7 @@ export class DeliverySender {
   }
 
   private async deliver(
-    { url, event, secretCiphertext }: ClaimedDelivery,
+    { url, event, secretCiphertext }: StartedDelivery,
     signal: AbortSignal,
   ): Promise<number | null> {
     const body = Buffer.from(

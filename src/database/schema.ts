@@ -91,7 +91,7 @@ export const deliveryAttempts = pgTable(
     attemptNumber: integer('attempt_number').notNull(),
     statusCode: integer('status_code'),
     error: text('error'),
-    durationMs: integer('duration_ms').notNull(),
+    durationMs: integer('duration_ms'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

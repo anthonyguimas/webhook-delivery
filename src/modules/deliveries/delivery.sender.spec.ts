@@ -30,7 +30,8 @@ describe('DeliverySender', () => {
   function send(path = '/hooks', secretCiphertext = secretCipher.encrypt('whsec_test')) {
     return sender.send({
       id: 'delivery',
-      attemptCount: 0,
+      attemptCount: 1,
+      attemptNumber: 1,
       url: `${url}${path}`,
       secretCiphertext,
       event: testEvent,
@@ -157,7 +158,8 @@ describe('DeliverySender', () => {
     )
     const result = await strictSender.send({
       id: 'delivery',
-      attemptCount: 0,
+      attemptCount: 1,
+      attemptNumber: 1,
       url: url.replace('127.0.0.1', host),
       secretCiphertext: secretCipher.encrypt('whsec_test'),
       event: testEvent,

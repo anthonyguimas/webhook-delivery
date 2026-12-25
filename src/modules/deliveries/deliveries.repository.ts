@@ -7,9 +7,15 @@ import type { Event } from '../events/events.repository'
 
 export type Delivery = typeof deliveries.$inferSelect
 
-export interface ClaimedDelivery {
+export interface DeliveryClaim {
+  deliveryId: string
+  attemptCount: number
+}
+
+export interface StartedDelivery {
   id: string
   attemptCount: number
+  attemptNumber: number
   url: string
   secretCiphertext: string
   event: Pick<Event, 'id' | 'type' | 'payload' | 'createdAt'>
@@ -74,7 +80,7 @@ export class DeliveriesRepository {
     return (await this.database.$count(deliveries, eq(deliveries.id, id))) > 0
   }
 
-  async claimDue(limit: number, lockMs: number): Promise<string[]> {
+  claimDue(limit: number, lockMs: number): Promise<DeliveryClaim[]> {
     const due = this.database.$with('due').as(
       this.database
         .select({ id: deliveries.id })
@@ -84,7 +90,8 @@ export class DeliveriesRepository {
         .limit(limit)
         .for('update', { skipLocked: true }),
     )
-    const claimed = await this.database
+
+    return this.database
       .with(due)
       .update(deliveries)
       .set({
@@ -93,73 +100,88 @@ export class DeliveriesRepository {
       })
       .from(due)
       .where(eq(deliveries.id, due.id))
-      .returning({ id: deliveries.id })
-
-    return claimed.map(({ id }) => id)
+      .returning({ deliveryId: deliveries.id, attemptCount: deliveries.attemptCount })
   }
 
-  async releaseExpired(): Promise<number> {
+  async releaseExpired(maxAttempts: number): Promise<number> {
     const { rowCount } = await this.database
       .update(deliveries)
-      .set({ status: 'pending', lockedUntil: null })
+      .set({
+        status: sql`case when ${deliveries.attemptCount} < ${maxAttempts} then 'pending' else 'failed' end`,
+        lockedUntil: null,
+      })
       .where(and(eq(deliveries.status, 'processing'), lte(deliveries.lockedUntil, sql`now()`)))
 
     return rowCount ?? 0
   }
 
-  async findClaimed(id: string): Promise<ClaimedDelivery | undefined> {
-    const [delivery] = await this.database
-      .select({
-        id: deliveries.id,
-        attemptCount: deliveries.attemptCount,
-        url: endpoints.url,
-        secretCiphertext: endpoints.secretCiphertext,
-        event: {
-          id: events.id,
-          type: events.type,
-          payload: events.payload,
-          createdAt: events.createdAt,
-        },
-      })
-      .from(deliveries)
-      .innerJoin(events, eq(events.id, deliveries.eventId))
-      .innerJoin(endpoints, eq(endpoints.id, deliveries.endpointId))
-      .where(
-        and(
-          eq(deliveries.id, id),
-          eq(deliveries.status, 'processing'),
-          gt(deliveries.lockedUntil, sql`now()`),
-        ),
-      )
+  startAttempt({ deliveryId, attemptCount }: DeliveryClaim): Promise<StartedDelivery | undefined> {
+    return this.database.transaction(async (transaction) => {
+      const { rowCount } = await transaction
+        .update(deliveries)
+        .set({ attemptCount: attemptCount + 1 })
+        .where(
+          and(
+            eq(deliveries.id, deliveryId),
+            eq(deliveries.status, 'processing'),
+            eq(deliveries.attemptCount, attemptCount),
+            gt(deliveries.lockedUntil, sql`now()`),
+          ),
+        )
 
-    return delivery
+      if (!rowCount) {
+        return undefined
+      }
+
+      const previousAttempts = await transaction.$count(
+        deliveryAttempts,
+        eq(deliveryAttempts.deliveryId, deliveryId),
+      )
+      const attemptNumber = previousAttempts + 1
+
+      await transaction.insert(deliveryAttempts).values({ deliveryId, attemptNumber })
+
+      const [delivery] = await transaction
+        .select({
+          id: deliveries.id,
+          attemptCount: deliveries.attemptCount,
+          url: endpoints.url,
+          secretCiphertext: endpoints.secretCiphertext,
+          event: {
+            id: events.id,
+            type: events.type,
+            payload: events.payload,
+            createdAt: events.createdAt,
+          },
+        })
+        .from(deliveries)
+        .innerJoin(events, eq(events.id, deliveries.eventId))
+        .innerJoin(endpoints, eq(endpoints.id, deliveries.endpointId))
+        .where(eq(deliveries.id, deliveryId))
+
+      return delivery && { ...delivery, attemptNumber }
+    })
   }
 
-  async recordAttempt(
-    { id, attemptCount }: ClaimedDelivery,
+  async finishAttempt(
+    { id, attemptCount, attemptNumber }: StartedDelivery,
     result: AttemptResult,
     outcome: DeliveryOutcome,
   ): Promise<void> {
     await this.database.transaction(async (transaction) => {
       await transaction
-        .select({ id: deliveries.id })
-        .from(deliveries)
-        .where(eq(deliveries.id, id))
-        .for('update')
-
-      const previousAttempts = await transaction.$count(
-        deliveryAttempts,
-        eq(deliveryAttempts.deliveryId, id),
-      )
-
-      await transaction
-        .insert(deliveryAttempts)
-        .values({ deliveryId: id, attemptNumber: previousAttempts + 1, ...result })
+        .update(deliveryAttempts)
+        .set(result)
+        .where(
+          and(
+            eq(deliveryAttempts.deliveryId, id),
+            eq(deliveryAttempts.attemptNumber, attemptNumber),
+          ),
+        )
       await transaction
         .update(deliveries)
         .set({
           status: outcome.status,
-          attemptCount: attemptCount + 1,
           lockedUntil: null,
           ...(outcome.status === 'pending' && {
             nextAttemptAt: this.millisecondsFromNow(outcome.retryInMs),
