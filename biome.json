@@ -13,6 +13,9 @@
       "suspicious": {
         "noExplicitAny": "error"
       },
+      "style": {
+        "useImportType": "off"
+      },
       "correctness": {
         "noUnusedImports": "error",
         "noUnusedVariables": "error"
