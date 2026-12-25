@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { NotFoundException } from '@nestjs/common'
+import { ConflictException, NotFoundException } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { clearTables, createTestPool } from '../../../test/test-database'
@@ -96,5 +96,47 @@ describe('EventsService', () => {
 
   it('rejects an unknown event', async () => {
     await expect(service.findById(randomUUID())).rejects.toThrow(NotFoundException)
+  })
+
+  it('returns the original event when the same request is repeated', async () => {
+    const idempotency = { key: 'key-1', rawBody: Buffer.from('{"n":1}') }
+
+    await createEndpoint([input.type])
+
+    const original = await service.create(input, idempotency)
+
+    expect(await service.create(input, idempotency)).toEqual(original)
+    expect(await database.$count(events)).toBe(1)
+    expect(await database.$count(deliveries)).toBe(1)
+  })
+
+  it('rejects a reused key with a different body', async () => {
+    await service.create(input, { key: 'key-1', rawBody: Buffer.from('{"n":1}') })
+
+    await expect(
+      service.create(input, { key: 'key-1', rawBody: Buffer.from('{"n":2}') }),
+    ).rejects.toThrow(ConflictException)
+    expect(await database.$count(events)).toBe(1)
+  })
+
+  it('creates a single event for simultaneous requests with the same key', async () => {
+    const idempotency = { key: 'key-1', rawBody: Buffer.from('{"n":1}') }
+
+    await createEndpoint([input.type])
+
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () => service.create(input, idempotency)),
+    )
+
+    expect(new Set(responses.map(({ id }) => id)).size).toBe(1)
+    expect(await database.$count(events)).toBe(1)
+    expect(await database.$count(deliveries)).toBe(1)
+  })
+
+  it('creates separate events when no key is sent', async () => {
+    await service.create(input)
+    await service.create(input)
+
+    expect(await database.$count(events)).toBe(2)
   })
 })

@@ -4,7 +4,7 @@ import { ApiModule } from './api.module'
 import type { EnvConfig } from './config/env.config'
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(ApiModule)
+  const app = await NestFactory.create(ApiModule, { rawBody: true })
   const config = app.get<ConfigService<EnvConfig, true>>(ConfigService)
 
   app.enableShutdownHooks()

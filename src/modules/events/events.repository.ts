@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { eq } from 'drizzle-orm'
+import { eq, isNotNull } from 'drizzle-orm'
 import { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { DatabaseExecutor } from '../../database/database-executor'
 import { events } from '../../database/schema'
@@ -11,12 +11,24 @@ export type NewEvent = typeof events.$inferInsert
 export class EventsRepository {
   constructor(private readonly database: NodePgDatabase) {}
 
-  async create(values: NewEvent, executor: DatabaseExecutor): Promise<Event> {
-    const [event] = await executor.insert(events).values(values).returning()
+  async create(values: NewEvent, executor: DatabaseExecutor): Promise<Event | undefined> {
+    const [event] = await executor
+      .insert(events)
+      .values(values)
+      .onConflictDoNothing({
+        target: events.idempotencyKey,
+        where: isNotNull(events.idempotencyKey),
+      })
+      .returning()
 
-    if (!event) {
-      throw new Error('Event insert returned no row')
-    }
+    return event
+  }
+
+  async findByIdempotencyKey(idempotencyKey: string): Promise<Event | undefined> {
+    const [event] = await this.database
+      .select()
+      .from(events)
+      .where(eq(events.idempotencyKey, idempotencyKey))
 
     return event
   }
