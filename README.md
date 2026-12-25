@@ -163,6 +163,9 @@ attempts, so use it to ignore duplicates.
   recovery are off.
 - **Bounded queue.** The publisher only claims what fits in the queue, so locks do not expire while
   deliveries wait, and nothing is claimed while Redis is down.
+- **Limit per endpoint.** At most `ENDPOINT_CONCURRENCY` deliveries (3 by default) are in progress for one
+  endpoint, so a slow one cannot occupy the whole worker. The rest wait in PostgreSQL. Each finished
+  delivery wakes the publisher, so a fast endpoint does not wait for the next polling cycle.
 - **Lock expiry.** If a worker dies, its deliveries return to `pending` when `locked_until` passes. If it
   was only slow, its late success still counts, but a late failure cannot override a newer attempt.
 - **Attempts are counted before sending.** A delivery that keeps crashing the worker still stops at the
@@ -179,13 +182,14 @@ attempts, so use it to ignore duplicates.
 ## Limitations
 
 - A crash between sending a request and recording it causes a duplicate delivery.
-- Recovery after a crash waits for `locked_until`, five minutes by default.
+- Recovery after a crash waits for `locked_until`, five minutes by default. Until then, the interrupted
+  deliveries still count towards the limit of their endpoints.
 - A worker asked to stop while Redis is down only exits when it is killed. No delivery is lost.
 - There is a single API key and no tenant separation.
 - Endpoint secrets and the encryption key cannot be rotated yet.
 - Deactivating an endpoint stops new deliveries, but the ones already created are still attempted.
 - Integers above 2^53 in payloads lose precision, because JSON is parsed as JavaScript numbers.
-- There is no per-endpoint rate limit: many slow deliveries to one endpoint can occupy the worker.
+- Several slow endpoints together can still occupy the worker: with the defaults, four are enough.
 
 ## Development
 

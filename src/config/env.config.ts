@@ -12,6 +12,7 @@ export const envSchema = z.object({
   PUBLISHER_INTERVAL_MS: z.coerce.number().int().positive().default(1000),
   QUEUE_CAPACITY: z.coerce.number().int().positive().default(100),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
+  ENDPOINT_CONCURRENCY: z.coerce.number().int().positive().default(3),
   DELIVERY_LOCK_MS: z.coerce.number().int().positive().default(300000),
   DELIVERY_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   RETRY_DELAYS_MS: z

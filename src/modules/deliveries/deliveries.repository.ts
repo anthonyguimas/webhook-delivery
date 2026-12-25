@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { and, arrayContains, asc, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm'
+import { and, arrayContains, asc, count, desc, eq, gt, lte, type SQL, sql } from 'drizzle-orm'
 import { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { DatabaseExecutor } from '../../database/database-executor'
 import { deliveries, deliveryAttempts, endpoints, events } from '../../database/schema'
@@ -10,6 +10,12 @@ export type Delivery = typeof deliveries.$inferSelect
 export interface DeliveryClaim {
   deliveryId: string
   attemptCount: number
+}
+
+export interface ClaimOptions {
+  limit: number
+  endpointLimit: number
+  lockMs: number
 }
 
 export interface StartedDelivery {
@@ -80,12 +86,46 @@ export class DeliveriesRepository {
     return (await this.database.$count(deliveries, eq(deliveries.id, id))) > 0
   }
 
-  claimDue(limit: number, lockMs: number): Promise<DeliveryClaim[]> {
+  claimDue({ limit, endpointLimit, lockMs }: ClaimOptions): Promise<DeliveryClaim[]> {
+    const inProgress = this.database.$with('in_progress').as(
+      this.database
+        .select({ endpointId: deliveries.endpointId, total: count().as('total') })
+        .from(deliveries)
+        .where(eq(deliveries.status, 'processing'))
+        .groupBy(deliveries.endpointId),
+    )
+    const oldestDue = this.database
+      .select({
+        id: deliveries.id,
+        position: sql<number>`row_number() over (order by ${deliveries.nextAttemptAt})`.as(
+          'position',
+        ),
+      })
+      .from(deliveries)
+      .where(
+        and(
+          eq(deliveries.endpointId, endpoints.id),
+          eq(deliveries.status, 'pending'),
+          lte(deliveries.nextAttemptAt, sql`now()`),
+        ),
+      )
+      .orderBy(asc(deliveries.nextAttemptAt))
+      .limit(endpointLimit)
+      .as('oldest_due')
+    const candidates = this.database
+      .with(inProgress)
+      .select({ id: oldestDue.id })
+      .from(endpoints)
+      .crossJoinLateral(oldestDue)
+      .leftJoin(inProgress, eq(inProgress.endpointId, endpoints.id))
+      .where(sql`${oldestDue.position} + coalesce(${inProgress.total}, 0) <= ${endpointLimit}`)
     const due = this.database.$with('due').as(
       this.database
         .select({ id: deliveries.id })
         .from(deliveries)
-        .where(and(eq(deliveries.status, 'pending'), lte(deliveries.nextAttemptAt, sql`now()`)))
+        .where(
+          and(eq(deliveries.status, 'pending'), sql`${deliveries.id} = any(array(${candidates}))`),
+        )
         .orderBy(asc(deliveries.nextAttemptAt))
         .limit(limit)
         .for('update', { skipLocked: true }),

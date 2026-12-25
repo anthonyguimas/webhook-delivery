@@ -4,6 +4,7 @@ import type { Job } from 'bullmq'
 import { DELIVERY_QUEUE } from '../../consts'
 import { describeError } from '../../database/describe-error'
 import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
+import { DeliveryPublisher } from './delivery.publisher'
 import { DeliverySender } from './delivery.sender'
 import { RetryPolicyService } from './retry-policy.service'
 
@@ -15,6 +16,7 @@ export class DeliveryProcessor extends WorkerHost {
     private readonly repository: DeliveriesRepository,
     private readonly sender: DeliverySender,
     private readonly retryPolicy: RetryPolicyService,
+    private readonly publisher: DeliveryPublisher,
   ) {
     super()
   }
@@ -35,6 +37,11 @@ export class DeliveryProcessor extends WorkerHost {
     this.logger.log(
       `Delivery ${delivery.id} ${effect}: ${result.statusCode ?? result.error} in ${result.durationMs}ms`,
     )
+  }
+
+  @OnWorkerEvent('completed')
+  onCompleted(): void {
+    this.publisher.wakeUp()
   }
 
   @OnWorkerEvent('failed')

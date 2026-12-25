@@ -16,7 +16,8 @@ import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repositor
 @Injectable()
 export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(DeliveryPublisher.name)
-  private readonly shutdown = new AbortController()
+  private pause = new AbortController()
+  private isStopping = false
   private running = Promise.resolve()
 
   constructor(
@@ -31,8 +32,13 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.shutdown.abort()
+    this.isStopping = true
+    this.wakeUp()
     await this.running
+  }
+
+  wakeUp(): void {
+    this.pause.abort()
   }
 
   async publishDue(): Promise<void> {
@@ -43,8 +49,11 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
       return
     }
 
-    const lockMs = this.config.get('DELIVERY_LOCK_MS', { infer: true })
-    const claims = await this.repository.claimDue(available, lockMs)
+    const claims = await this.repository.claimDue({
+      limit: available,
+      endpointLimit: this.config.get('ENDPOINT_CONCURRENCY', { infer: true }),
+      lockMs: this.config.get('DELIVERY_LOCK_MS', { infer: true }),
+    })
 
     await this.queue.addBulk(claims.map((claim) => ({ name: DELIVERY_QUEUE, data: claim })))
   }
@@ -59,10 +68,11 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
   }
 
   private async run(): Promise<void> {
-    const { signal } = this.shutdown
     const intervalMs = this.config.get('PUBLISHER_INTERVAL_MS', { infer: true })
 
-    while (!signal.aborted) {
+    while (!this.isStopping) {
+      this.pause = new AbortController()
+
       try {
         await this.releaseExpired()
         await this.publishDue()
@@ -70,7 +80,7 @@ export class DeliveryPublisher implements OnApplicationBootstrap, OnModuleDestro
         this.logger.error(`Publishing failed: ${describeError(error)}`)
       }
 
-      await sleep(intervalMs, undefined, { signal }).catch(() => undefined)
+      await sleep(intervalMs, undefined, { signal: this.pause.signal }).catch(() => undefined)
     }
   }
 }

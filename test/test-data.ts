@@ -38,3 +38,27 @@ export async function createDeliveries(
 
   return createdDeliveries.map(({ id }) => id)
 }
+
+export async function createBacklog(database: NodePgDatabase, count: number): Promise<string> {
+  const [endpoint] = await database
+    .insert(endpoints)
+    .values({
+      url: 'https://example.com/backlog',
+      eventTypes: ['order.paid'],
+      secretCiphertext: 'ciphertext',
+    })
+    .returning()
+  const createdEvents = await database
+    .insert(events)
+    .values(Array.from({ length: count }, () => ({ type: 'order.paid', payload: {} })))
+    .returning()
+  const endpointId = endpoint?.id ?? ''
+
+  await database
+    .insert(deliveries)
+    .values(
+      createdEvents.map(({ id }) => ({ eventId: id, endpointId, nextAttemptAt: new Date(0) })),
+    )
+
+  return endpointId
+}

@@ -240,6 +240,34 @@ describe('Webhook delivery', () => {
     await waitForDeliveries(eventId, areFinished)
   })
 
+  it('keeps delivering to others while one endpoint has more slow deliveries than slots', async () => {
+    const hangingRequests: ReceivedRequest[] = []
+    let openAtHealthyDelivery = 0
+
+    respond.mockImplementation((received) => {
+      if (received.path === '/hanging') {
+        hangingRequests.push(received)
+        return null
+      }
+
+      openAtHealthyDelivery = hangingRequests.filter(({ isOpen }) => isOpen()).length
+      return 200
+    })
+    await createEndpoint('/hanging')
+    await Promise.all(Array.from({ length: 12 }, createEvent))
+    await waitUntil(() => hangingRequests.length >= 3)
+
+    const healthy = await createEndpoint('/healthy')
+    const event = await waitForDeliveries(await createEvent(), ({ deliveries }) =>
+      deliveries.some(({ status }) => status === 'succeeded'),
+    )
+
+    expect(event.deliveries).toContainEqual(
+      expect.objectContaining({ endpoint_id: healthy.id, status: 'succeeded' }),
+    )
+    expect(openAtHealthyDelivery).toBe(3)
+  })
+
   it('resumes a delivery whose lock expired while it was being sent', async () => {
     respond.mockReturnValueOnce(null)
     await createEndpoint('/hooks')

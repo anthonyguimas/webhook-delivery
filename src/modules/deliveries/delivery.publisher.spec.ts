@@ -1,9 +1,11 @@
 import { Logger } from '@nestjs/common'
 import type { Queue } from 'bullmq'
+import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { stubConfig } from '../../../test/stub-config'
-import { createDeliveries } from '../../../test/test-data'
+import { createBacklog, createDeliveries } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
+import { waitForCalls } from '../../../test/wait-for-calls'
 import { deliveries } from '../../database/schema'
 import { DeliveriesRepository, type DeliveryClaim } from './deliveries.repository'
 import { DeliveryPublisher } from './delivery.publisher'
@@ -12,13 +14,15 @@ describe('DeliveryPublisher', () => {
   const pool = createTestPool()
   const database = drizzle(pool)
   const config = stubConfig({
+    PUBLISHER_INTERVAL_MS: 60000,
     QUEUE_CAPACITY: 100,
+    ENDPOINT_CONCURRENCY: 3,
     DELIVERY_LOCK_MS: 300000,
     RETRY_DELAYS_MS: [60000, 120000],
   })
   const getWaitingCount = jest.fn()
   const addBulk = jest.fn()
-  const queue = { getWaitingCount, addBulk } as unknown as Queue<DeliveryClaim>
+  const queue = { getWaitingCount, addBulk, on: jest.fn() } as unknown as Queue<DeliveryClaim>
 
   function createPublisher(): DeliveryPublisher {
     return new DeliveryPublisher(queue, new DeliveriesRepository(database), config)
@@ -91,6 +95,60 @@ describe('DeliveryPublisher', () => {
     await createPublisher().publishDue()
 
     expect(enqueuedIds()).toHaveLength(2)
+  })
+
+  it('limits the deliveries in progress for each endpoint', async () => {
+    const endpointId = await createBacklog(database, 200)
+    const otherIds = await createDeliveries(database, 5)
+    const publisher = createPublisher()
+
+    await publisher.publishDue()
+
+    expect(enqueuedIds()).toHaveLength(8)
+    expect(enqueuedIds()).toEqual(expect.arrayContaining(otherIds))
+
+    await publisher.publishDue()
+
+    expect(enqueuedIds()).toHaveLength(8)
+
+    const [finished] = await database
+      .select()
+      .from(deliveries)
+      .where(and(eq(deliveries.endpointId, endpointId), eq(deliveries.status, 'processing')))
+      .limit(1)
+
+    await database
+      .update(deliveries)
+      .set({ status: 'succeeded' })
+      .where(eq(deliveries.id, finished?.id ?? ''))
+    await publisher.publishDue()
+
+    expect(enqueuedIds()).toHaveLength(9)
+  })
+
+  it('keeps the endpoint limit with concurrent publishers', async () => {
+    await createBacklog(database, 50)
+
+    const publishers = Array.from({ length: 4 }, createPublisher)
+
+    for (let cycle = 0; cycle < 5; cycle++) {
+      await Promise.all(publishers.map((publisher) => publisher.publishDue()))
+    }
+
+    expect(enqueuedIds()).toHaveLength(3)
+  })
+
+  it('publishes again as soon as it is woken up', async () => {
+    const publisher = createPublisher()
+
+    publisher.onApplicationBootstrap()
+    await waitForCalls(addBulk, 1)
+    await createDeliveries(database, 1)
+    publisher.wakeUp()
+    await waitForCalls(addBulk, 2)
+    await publisher.onModuleDestroy()
+
+    expect(enqueuedIds()).toHaveLength(1)
   })
 
   it('claims nothing when Redis is unavailable', async () => {

@@ -1,9 +1,9 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { stubConfig } from '../../../test/stub-config'
 import { createDeliveries, testEvent } from '../../../test/test-data'
 import { clearTables, createTestPool } from '../../../test/test-database'
+import { waitForCalls } from '../../../test/wait-for-calls'
 import { deliveries, deliveryAttempts } from '../../database/schema'
 import {
   type AttemptResult,
@@ -11,6 +11,7 @@ import {
   type DeliveryClaim,
 } from './deliveries.repository'
 import { DeliveryProcessor } from './delivery.processor'
+import type { DeliveryPublisher } from './delivery.publisher'
 import type { DeliverySender } from './delivery.sender'
 import { RetryPolicyService } from './retry-policy.service'
 
@@ -19,11 +20,13 @@ describe('DeliveryProcessor', () => {
   const database = drizzle(pool)
   const repository = new DeliveriesRepository(database)
   const send = jest.fn()
+  const wakeUp = jest.fn()
   const log = jest.spyOn(Logger.prototype, 'log').mockImplementation()
   const processor = new DeliveryProcessor(
     repository,
     { send } as unknown as DeliverySender,
     new RetryPolicyService(stubConfig({ RETRY_DELAYS_MS: [60000, 120000], RETRY_JITTER_RATIO: 0 })),
+    { wakeUp } as unknown as DeliveryPublisher,
   )
 
   async function createDelivery(
@@ -41,7 +44,7 @@ describe('DeliveryProcessor', () => {
   async function reclaim(): Promise<DeliveryClaim> {
     await database.update(deliveries).set({ status: 'pending', nextAttemptAt: new Date(0) })
 
-    const [claim] = await repository.claimDue(1, 60000)
+    const [claim] = await repository.claimDue({ limit: 1, endpointLimit: 1, lockMs: 60000 })
 
     return claim as DeliveryClaim
   }
@@ -50,12 +53,6 @@ describe('DeliveryProcessor', () => {
     const [delivery] = await database.select().from(deliveries)
 
     return delivery
-  }
-
-  async function waitForCalls(mock: jest.Mock, count: number): Promise<void> {
-    while (mock.mock.calls.length < count) {
-      await sleep(5)
-    }
   }
 
   beforeEach(async () => {
@@ -201,6 +198,12 @@ describe('DeliveryProcessor', () => {
     await currentProcessing
 
     expect(await findDelivery()).toMatchObject({ status: 'succeeded', attemptCount: 1 })
+  })
+
+  it('wakes the publisher up when a slot becomes free', () => {
+    processor.onCompleted()
+
+    expect(wakeUp).toHaveBeenCalledTimes(1)
   })
 
   it('counts an attempt whose result was never recorded', async () => {

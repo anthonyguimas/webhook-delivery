@@ -50,7 +50,7 @@ describe('DeliveriesService', () => {
 
     expect(await service.retry(deliveryId)).toMatchObject({ status: 'pending', attempt_count: 0 })
 
-    const [claim] = await repository.claimDue(1, 60000)
+    const [claim] = await repository.claimDue({ limit: 1, endpointLimit: 1, lockMs: 60000 })
 
     expect(await repository.startAttempt(claim as DeliveryClaim)).toMatchObject({
       attemptCount: 1,

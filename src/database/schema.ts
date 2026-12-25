@@ -71,7 +71,9 @@ export const deliveries = pgTable(
       'deliveries_status_check',
       sql`${table.status} in ('pending', 'processing', 'succeeded', 'failed')`,
     ),
-    index('deliveries_due_idx').on(table.nextAttemptAt).where(sql`${table.status} = 'pending'`),
+    index('deliveries_due_idx')
+      .on(table.endpointId, table.nextAttemptAt)
+      .where(sql`${table.status} = 'pending'`),
     index('deliveries_stuck_idx').on(table.lockedUntil).where(sql`${table.status} = 'processing'`),
     index('deliveries_list_idx').on(
       table.status,
