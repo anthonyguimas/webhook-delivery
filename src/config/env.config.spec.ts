@@ -18,6 +18,7 @@ describe('envSchema', () => {
       QUEUE_CAPACITY: 100,
       WORKER_CONCURRENCY: 10,
       DELIVERY_LOCK_MS: 300000,
+      HEALTH_TIMEOUT_MS: 2000,
     })
   })
 

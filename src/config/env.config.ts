@@ -11,6 +11,7 @@ export const envSchema = z.object({
   QUEUE_CAPACITY: z.coerce.number().int().positive().default(100),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(10),
   DELIVERY_LOCK_MS: z.coerce.number().int().positive().default(300000),
+  HEALTH_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
 })
 
 export type EnvConfig = z.infer<typeof envSchema>
