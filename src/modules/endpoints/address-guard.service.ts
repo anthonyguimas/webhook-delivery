@@ -7,7 +7,7 @@ import { BLOCKED_ADDRESS } from '../../consts'
 
 @Injectable()
 export class AddressGuardService {
-  private readonly reservedIpv4 = this.createBlockList('ipv4', [
+  private readonly reservedIpv4 = this.createBlockList([
     ['0.0.0.0', 8],
     ['10.0.0.0', 8],
     ['100.64.0.0', 10],
@@ -25,12 +25,21 @@ export class AddressGuardService {
     ['224.0.0.0', 4],
     ['240.0.0.0', 4],
   ])
-  private readonly globalIpv6 = this.createBlockList('ipv6', [['2000::', 3]])
-  private readonly reservedIpv6 = this.createBlockList('ipv6', [
+  private readonly globalIpv6 = this.createBlockList([['2000::', 3]])
+  private readonly reservedIpv6 = this.createBlockList([
     ['2001::', 23],
     ['2001:db8::', 32],
     ['2002::', 16],
     ['3fff::', 20],
+  ])
+  private readonly alwaysBlocked = this.createBlockList([
+    ['100.100.100.200', 32],
+    ['168.63.129.16', 32],
+    ['169.254.0.0', 16],
+    ['192.0.0.192', 32],
+    ['64:ff9b::a9fe:0', 112],
+    ['fd00:ec2::254', 128],
+    ['fe80::', 10],
   ])
 
   constructor(private readonly config: ConfigService<EnvConfig, true>) {}
@@ -88,22 +97,30 @@ export class AddressGuardService {
   }
 
   private isAllowed(address: string): boolean {
+    if (this.alwaysBlocked.check(address, this.getFamily(address))) {
+      return false
+    }
+
     return this.config.get('ALLOW_LOCAL_ENDPOINTS', { infer: true }) || this.isPublic(address)
   }
 
   private isPublic(address: string): boolean {
-    if (isIP(address) === 4) {
+    if (this.getFamily(address) === 'ipv4') {
       return !this.reservedIpv4.check(address, 'ipv4')
     }
 
     return this.globalIpv6.check(address, 'ipv6') && !this.reservedIpv6.check(address, 'ipv6')
   }
 
-  private createBlockList(type: 'ipv4' | 'ipv6', subnets: [string, number][]): BlockList {
+  private getFamily(address: string): 'ipv4' | 'ipv6' {
+    return isIP(address) === 4 ? 'ipv4' : 'ipv6'
+  }
+
+  private createBlockList(subnets: [string, number][]): BlockList {
     const blockList = new BlockList()
 
     for (const [network, prefix] of subnets) {
-      blockList.addSubnet(network, prefix, type)
+      blockList.addSubnet(network, prefix, this.getFamily(network))
     }
 
     return blockList

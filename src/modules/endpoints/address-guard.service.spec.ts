@@ -111,9 +111,28 @@ describe('AddressGuardService', () => {
     expect(await lookup(true)).toEqual([expect.objectContaining({ code: 'BLOCKED_ADDRESS' }), ''])
   })
 
-  it('allows local addresses when explicitly enabled', () => {
+  describe('when local endpoints are enabled', () => {
     const localGuard = new AddressGuardService(stubConfig({ ALLOW_LOCAL_ENDPOINTS: true }))
 
-    expect(() => localGuard.assertLiteralAllowed(toUrl('127.0.0.1'))).not.toThrow()
+    it.each(['127.0.0.1', '10.0.0.1', '192.168.1.1', '0.250.250.254', '::1', 'fc00::1'])(
+      'allows %s',
+      (address) => {
+        expect(() => localGuard.assertLiteralAllowed(toUrl(address))).not.toThrow()
+      },
+    )
+
+    it.each([
+      '169.254.169.254',
+      '169.254.170.2',
+      '100.100.100.200',
+      '168.63.129.16',
+      '192.0.0.192',
+      '::ffff:169.254.169.254',
+      '64:ff9b::a9fe:a9fe',
+      'fd00:ec2::254',
+      'fe80::1',
+    ])('still blocks the link-local or metadata address %s', (address) => {
+      expect(() => localGuard.assertLiteralAllowed(toUrl(address))).toThrow('blocked address')
+    })
   })
 })
