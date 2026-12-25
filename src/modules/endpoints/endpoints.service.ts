@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { Injectable } from '@nestjs/common'
+import { Injectable, NotFoundException } from '@nestjs/common'
 import { type Endpoint, EndpointsRepository } from './endpoints.repository'
-import type { CreateEndpointInput } from './endpoints.schema'
+import type { CreateEndpointInput, UpdateEndpointInput } from './endpoints.schema'
 import { SecretCipherService } from './secret-cipher.service'
 
 export interface EndpointResponse {
@@ -38,6 +38,20 @@ export class EndpointsService {
     const endpoints = await this.repository.findAll()
 
     return endpoints.map((endpoint) => this.toResponse(endpoint))
+  }
+
+  async update(id: string, input: UpdateEndpointInput): Promise<EndpointResponse> {
+    const endpoint = await this.repository.update(id, {
+      url: input.url,
+      eventTypes: input.event_types,
+      isActive: input.is_active,
+    })
+
+    if (!endpoint) {
+      throw new NotFoundException('Endpoint not found')
+    }
+
+    return this.toResponse(endpoint)
   }
 
   private toResponse(endpoint: Endpoint): EndpointResponse {

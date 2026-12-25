@@ -1,5 +1,11 @@
-import { Body, Controller, Get, Post } from '@nestjs/common'
-import { type CreateEndpointInput, createEndpointSchema } from './endpoints.schema'
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common'
+import {
+  type CreateEndpointInput,
+  createEndpointSchema,
+  endpointIdSchema,
+  type UpdateEndpointInput,
+  updateEndpointSchema,
+} from './endpoints.schema'
 import {
   type CreatedEndpointResponse,
   type EndpointResponse,
@@ -20,5 +26,13 @@ export class EndpointsController {
   @Get()
   list(): Promise<EndpointResponse[]> {
     return this.service.list()
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id', { schema: endpointIdSchema }) id: string,
+    @Body({ schema: updateEndpointSchema }) input: UpdateEndpointInput,
+  ): Promise<EndpointResponse> {
+    return this.service.update(id, input)
   }
 }

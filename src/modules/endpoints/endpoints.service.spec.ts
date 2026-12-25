@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { type Endpoint, EndpointsRepository, type NewEndpoint } from './endpoints.repository'
 import { EndpointsService } from './endpoints.service'
@@ -22,6 +23,7 @@ describe('EndpointsService', () => {
   const repository = {
     create: jest.fn(async (_values: NewEndpoint) => storedEndpoint),
     findAll: jest.fn(async () => [storedEndpoint]),
+    update: jest.fn(async (): Promise<Endpoint | undefined> => storedEndpoint),
   }
   const secretCipher = { encrypt: jest.fn((secret: string) => `encrypted(${secret})`) }
   let service: EndpointsService
@@ -57,5 +59,18 @@ describe('EndpointsService', () => {
 
   it('lists endpoints without the secret or its ciphertext', async () => {
     expect(await service.list()).toEqual([publicEndpoint])
+  })
+
+  it('updates only the given fields and hides the secret', async () => {
+    expect(await service.update(storedEndpoint.id, { is_active: false })).toEqual(publicEndpoint)
+    expect(repository.update).toHaveBeenCalledWith(storedEndpoint.id, { isActive: false })
+  })
+
+  it('rejects an unknown endpoint', async () => {
+    repository.update.mockResolvedValueOnce(undefined)
+
+    await expect(service.update(storedEndpoint.id, { is_active: false })).rejects.toThrow(
+      NotFoundException,
+    )
   })
 })

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { endpoints } from '../../database/schema'
 
@@ -25,5 +25,15 @@ export class EndpointsRepository {
       .select()
       .from(endpoints)
       .orderBy(asc(endpoints.createdAt), asc(endpoints.id))
+  }
+
+  async update(id: string, changes: Partial<NewEndpoint>): Promise<Endpoint | undefined> {
+    const [endpoint] = await this.database
+      .update(endpoints)
+      .set(changes)
+      .where(eq(endpoints.id, id))
+      .returning()
+
+    return endpoint
   }
 }
