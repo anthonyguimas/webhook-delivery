@@ -171,6 +171,7 @@ attempts, so use it to ignore duplicates.
 
 - A crash between sending a request and recording it causes a duplicate delivery.
 - Recovery after a crash waits for `locked_until`, five minutes by default.
+- A worker asked to stop while Redis is down only exits when it is killed. No delivery is lost.
 - There is a single API key and no tenant separation.
 - Endpoint secrets and the encryption key cannot be rotated yet.
 - Deactivating an endpoint stops new deliveries, but the ones already created are still attempted.
