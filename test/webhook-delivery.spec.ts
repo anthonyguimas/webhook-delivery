@@ -7,8 +7,9 @@ import type { INestApplication } from '@nestjs/common'
 import { Test, type TestingModule } from '@nestjs/testing'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { ApiModule } from '../src/api.module'
+import { createApi } from '../src/create-api'
 import { deliveries } from '../src/database/schema'
+import type { DeliveryPageResponse } from '../src/modules/deliveries/deliveries.service'
 import { signWebhook } from '../src/modules/deliveries/webhook-signer'
 import type { CreatedEndpointResponse } from '../src/modules/endpoints/endpoints.service'
 import type { AcceptedEventResponse, EventResponse } from '../src/modules/events/events.service'
@@ -17,6 +18,7 @@ import { clearTables, createTestPool } from './test-database'
 
 interface ReceivedRequest {
   path: string
+  isOpen: () => boolean
   headers: IncomingHttpHeaders
   body: Buffer
 }
@@ -31,9 +33,14 @@ describe('Webhook delivery', () => {
   let apiUrl: string
   let receiverUrl: string
 
-  function request(path: string, body?: unknown, headers: Record<string, string> = {}) {
+  function request(
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+    method = body ? 'POST' : 'GET',
+  ) {
     return fetch(`${apiUrl}${path}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: {
         authorization: 'Bearer integration-key',
         'content-type': 'application/json',
@@ -77,6 +84,18 @@ describe('Webhook delivery', () => {
     throw new Error('Deliveries did not reach the expected state in time')
   }
 
+  async function waitUntil(isReady: () => boolean): Promise<void> {
+    const deadline = Date.now() + 4000
+
+    while (!isReady()) {
+      if (Date.now() > deadline) {
+        throw new Error('The expected state was not reached in time')
+      }
+
+      await sleep(5)
+    }
+  }
+
   function areFinished({ deliveries }: EventResponse): boolean {
     return deliveries.every(({ status }) => status === 'succeeded' || status === 'failed')
   }
@@ -84,7 +103,12 @@ describe('Webhook delivery', () => {
   beforeAll(async () => {
     receiver = createServer(async (incoming, response) => {
       const body = await buffer(incoming)
-      const statusCode = respond({ path: incoming.url ?? '', headers: incoming.headers, body })
+      const statusCode = respond({
+        path: incoming.url ?? '',
+        isOpen: () => !incoming.socket.destroyed,
+        headers: incoming.headers,
+        body,
+      })
 
       if (statusCode !== null) {
         response.writeHead(statusCode).end()
@@ -93,9 +117,7 @@ describe('Webhook delivery', () => {
     await once(receiver, 'listening')
     receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`
 
-    const apiModule = await Test.createTestingModule({ imports: [ApiModule] }).compile()
-
-    api = apiModule.createNestApplication({ rawBody: true, logger: false })
+    api = await createApi({ logger: false })
     await api.listen(0, '127.0.0.1')
     apiUrl = await api.getUrl()
     worker = await Test.createTestingModule({ imports: [WorkerModule] })
@@ -170,37 +192,96 @@ describe('Webhook delivery', () => {
   })
 
   it('delivers to healthy endpoints while another one hangs', async () => {
-    respond.mockImplementation(({ path }) => (path === '/hanging' ? null : 200))
+    const hangingRequests: ReceivedRequest[] = []
+    const wasHanging: (boolean | undefined)[] = []
 
-    const hanging = await createEndpoint('/hanging')
-    const healthy = await createEndpoint('/healthy')
-    const event = await waitForDeliveries(await createEvent(), ({ deliveries }) =>
+    respond.mockImplementation((received) => {
+      if (received.path === '/hanging') {
+        hangingRequests.push(received)
+        return null
+      }
+
+      wasHanging.push(hangingRequests[0]?.isOpen())
+      return 200
+    })
+    await createEndpoint('/hanging')
+
+    const hangingEventId = await createEvent()
+
+    await waitUntil(() => hangingRequests.length > 0)
+    await createEndpoint('/healthy')
+
+    const eventId = await createEvent()
+
+    await waitForDeliveries(eventId, ({ deliveries }) =>
       deliveries.some(({ status }) => status === 'succeeded'),
     )
-    const statusByEndpoint = new Map(
-      event.deliveries.map(({ endpoint_id, status }) => [endpoint_id, status]),
-    )
 
-    expect(statusByEndpoint.get(healthy.id)).toBe('succeeded')
-    expect(statusByEndpoint.get(hanging.id)).not.toBe('succeeded')
-    await waitForDeliveries(event.id, areFinished)
+    expect(wasHanging).toEqual([true])
+    await waitForDeliveries(hangingEventId, areFinished)
+    await waitForDeliveries(eventId, areFinished)
   })
 
-  it('resumes a delivery abandoned by a crashed worker', async () => {
+  it('resumes a delivery whose lock expired while it was being sent', async () => {
+    respond.mockReturnValueOnce(null)
+    await createEndpoint('/hooks')
+
+    const eventId = await createEvent()
+
+    await waitUntil(() => respond.mock.calls.length === 1)
+    await database
+      .update(deliveries)
+      .set({ lockedUntil: new Date(0) })
+      .where(eq(deliveries.eventId, eventId))
+
+    const event = await waitForDeliveries(eventId, areFinished)
+
+    expect(event.deliveries).toEqual([
+      expect.objectContaining({ status: 'succeeded', attempt_count: 2 }),
+    ])
+    expect(respond).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops delivering to a deactivated endpoint', async () => {
+    const { id } = await createEndpoint('/hooks')
+    const response = await request(`/endpoints/${id}`, { is_active: false }, {}, 'PATCH')
+    const event = await waitForDeliveries(await createEvent(), areFinished)
+
+    expect(await response.json()).toMatchObject({ id, is_active: false })
+    expect(event.deliveries).toEqual([])
+  })
+
+  it('lists a failed delivery and sends it again on request', async () => {
     respond.mockReturnValueOnce(404)
     await createEndpoint('/hooks')
 
     const eventId = await createEvent()
 
     await waitForDeliveries(eventId, areFinished)
-    await database
-      .update(deliveries)
-      .set({ status: 'processing', lockedUntil: new Date(0) })
-      .where(eq(deliveries.eventId, eventId))
 
+    const { data } = (await (
+      await request('/deliveries?status=failed')
+    ).json()) as DeliveryPageResponse
+
+    expect(data).toEqual([expect.objectContaining({ event_id: eventId, status: 'failed' })])
+
+    const retry = await request(`/deliveries/${data[0]?.id}/retry`, undefined, {}, 'POST')
     const event = await waitForDeliveries(eventId, areFinished)
 
-    expect(event.deliveries).toEqual([expect.objectContaining({ status: 'succeeded' })])
+    expect(retry.status).toBe(202)
+    expect(event.deliveries).toEqual([
+      expect.objectContaining({ status: 'succeeded', attempt_count: 1 }),
+    ])
+  })
+
+  it.each([
+    ['/deliveries?status=unknown', 'GET', 400],
+    ['/deliveries', 'GET', 400],
+    ['/deliveries/not-an-id/retry', 'POST', 400],
+    ['/deliveries/6f1f0c1e-0d1c-4f5e-9d53-0a4c9f0f7a11/retry', 'POST', 404],
+    ['/events/6f1f0c1e-0d1c-4f5e-9d53-0a4c9f0f7a11', 'GET', 404],
+  ])('answers %s %s with %i', async (path, method, status) => {
+    expect((await request(path, undefined, {}, method)).status).toBe(status)
   })
 
   it('creates one event for simultaneous requests with the same Idempotency-Key', async () => {

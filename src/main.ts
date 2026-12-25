@@ -1,10 +1,9 @@
 import { ConfigService } from '@nestjs/config'
-import { NestFactory } from '@nestjs/core'
-import { ApiModule } from './api.module'
 import type { EnvConfig } from './config/env.config'
+import { createApi } from './create-api'
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(ApiModule, { rawBody: true })
+  const app = await createApi()
   const config = app.get<ConfigService<EnvConfig, true>>(ConfigService)
 
   app.enableShutdownHooks()
