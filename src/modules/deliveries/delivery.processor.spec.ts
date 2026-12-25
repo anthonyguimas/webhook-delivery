@@ -138,8 +138,12 @@ describe('DeliveryProcessor', () => {
   it('sends a claimed delivery only once when its job is duplicated', async () => {
     const claim = await createDelivery()
 
-    send.mockResolvedValue({ statusCode: 200, error: null, durationMs: 1 })
-    await Promise.all([processor.process({ data: claim }), processor.process({ data: claim })])
+    send.mockImplementationOnce(async () => {
+      await processor.process({ data: claim })
+
+      return { statusCode: 200, error: null, durationMs: 1 }
+    })
+    await processor.process({ data: claim })
 
     expect(send).toHaveBeenCalledTimes(1)
   })
