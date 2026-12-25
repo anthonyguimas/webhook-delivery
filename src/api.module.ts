@@ -4,9 +4,10 @@ import { ConfigModule } from './config/config.module'
 import { DatabaseModule } from './database/database.module'
 import { DatabaseExceptionFilter } from './database/database-exception.filter'
 import { EndpointsModule } from './modules/endpoints/endpoints.module'
+import { EventsModule } from './modules/events/events.module'
 
 @Module({
-  imports: [ConfigModule, DatabaseModule, EndpointsModule],
+  imports: [ConfigModule, DatabaseModule, EndpointsModule, EventsModule],
   providers: [
     { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
     { provide: APP_FILTER, useClass: DatabaseExceptionFilter },
