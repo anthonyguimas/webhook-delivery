@@ -13,7 +13,7 @@
     "start:worker": "node dist/worker.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test": "node --env-file-if-exists=.env --experimental-vm-modules node_modules/jest/bin/jest.js",
     "typecheck": "tsc --noEmit",
     "lint": "biome check",
     "format": "biome check --write"
