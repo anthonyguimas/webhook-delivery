@@ -81,6 +81,7 @@ Status da entrega: `pending` → `processing` → `succeeded`, `pending` (nova t
 - **Tentativas:** até 6 no total, com espera de cerca de 10 s, 30 s, 2 min, 10 min e 1 h, mais uma variação aleatória (jitter). Valores configuráveis.
 - **Agendamento:** a espera fica em `next_attempt_at`, no banco. Não use também as retentativas automáticas do BullMQ, para não haver dois controles.
 - **Worker interrompido:** uma entrega parada em `processing` com `locked_until` vencido volta para `pending`.
+- **Corpo:** JSON com `id` e `type` do evento, `created_at` em ISO 8601 e `data` com o payload original.
 - **Garantia:** pelo menos uma vez. O destino pode receber repetido, por isso o cabeçalho `Webhook-Id` tem o mesmo valor em todas as tentativas.
 
 ## Segurança
